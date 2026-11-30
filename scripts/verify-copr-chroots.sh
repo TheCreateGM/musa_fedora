@@ -155,7 +155,9 @@ PY
         for exp in "${EXPECTED[@]}"; do
             name="${exp%%:*}"; vr="${exp##*:}"
             # accept the chroot's own release suffix (fc44/fc45/eln159/fc46/...)
-            if ! printf '%s' "$out" | grep -qE "$name-$vr(\.[a-z0-9_]+)*\."; then
+            # here-string, not `printf | grep -q`: under pipefail an early exit
+            # from grep -q would turn a match into SIGPIPE 141 (false missing).
+            if ! grep -qE "$name-$vr(\.[a-z0-9_]+)*\." <<<"$out"; then
                 missing="$missing $name-$vr"
             fi
         done

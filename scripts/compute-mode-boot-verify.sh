@@ -141,6 +141,17 @@ hdr "4. desktop session (must survive the live driver)"
 # already running; poll both so an early run is not a false failure
 # (2026-11-25 boot logged "graphical.target is not active" for exactly
 # this reason while GNOME was fine seconds later).
+#
+# Self-exclusion (root-caused 2026-11-30): this one-shot is
+# WantedBy=multi-user.target and graphical.target is ordered After=
+# multi-user.target, so while OUR OWN job is still running the target we
+# wait for cannot be reached. The check deadlocked against its own job and
+# timed out on the 2026-11-24, 2026-11-26 and 2026-11-30 boots (blame showed
+# this service consuming the whole wait; multi-user.target and
+# graphical.target activated the instant it exited at 04:47:51). When our
+# job is in the graph, "graphical.target stays inactive" is guaranteed by
+# construction and is no evidence about the desktop, so detect our own job
+# in list-jobs and report the real desktop evidence instead.
 deadline=$(( $(date +%s) + WAIT_SECS ))
 until systemctl is-active --quiet gdm 2>/dev/null; do
     (( $(date +%s) < deadline )) || break
@@ -151,14 +162,23 @@ if systemctl is-active --quiet gdm 2>/dev/null; then
 else
     bad "gdm is not active within ${WAIT_SECS}s"
 fi
-until systemctl is-active --quiet graphical.target 2>/dev/null; do
-    (( $(date +%s) < deadline )) || break
-    sleep 2
-done
+self_job="$(systemctl list-jobs --no-legend 2>/dev/null || true)"
 if systemctl is-active --quiet graphical.target 2>/dev/null; then
     ok "graphical.target is active"
+elif grep -q "$UNIT_NAME" <<<"$self_job"; then
+    ok "graphical.target deferred by this check's own job (self-exclusion, not a desktop failure)"
+    log "    $(grep -m1 "$UNIT_NAME" <<<"$self_job")"
+    log "    our job holds multi-user.target, which graphical.target waits for: activation completes when this run exits"
 else
-    bad "graphical.target is not active within ${WAIT_SECS}s"
+    until systemctl is-active --quiet graphical.target 2>/dev/null; do
+        (( $(date +%s) < deadline )) || break
+        sleep 2
+    done
+    if systemctl is-active --quiet graphical.target 2>/dev/null; then
+        ok "graphical.target is active"
+    else
+        bad "graphical.target is not active within ${WAIT_SECS}s"
+    fi
 fi
 # pgrep -c prints "0" and exits 1 when nothing matches; appending "|| echo 0"
 # therefore produced "0\n0" and an arithmetic error (2026-11-25 boot log).
@@ -173,8 +193,18 @@ fi
 
 # -------------------------------------------------------------- config state
 hdr "5. compute-mode configuration"
-if modprobe -c 2>/dev/null | grep -qiE '^[[:space:]]*blacklist[[:space:]]+mtgpu'; then
+# `producer | grep -q` under `set -o pipefail` is unusable here: grep -q
+# closes the pipe on the first match, the producer dies with SIGPIPE (141)
+# and pipefail turns a MATCH into a non-zero status. `modprobe -c` emits
+# 2.2 MB (and `journalctl -k` 125 KB), well past the 64 KiB pipe buffer, so
+# the blacklist check below would have *failed open* (match reported as OK)
+# the moment anyone blacklisted mtgpu. Capture first, match on a here-string
+# (same idiom as scripts/hardware/test-vaapi.sh). Proven 2026-11-30:
+#   modprobe -c | grep -q .   -> status 141 under pipefail.
+modprobe_cfg="$(modprobe -c 2>/dev/null || true)"
+if grep -qiE '^[[:space:]]*blacklist[[:space:]]+mtgpu' <<<"$modprobe_cfg"; then
     bad "modprobe still blacklists mtgpu"
+    grep -iE '^[[:space:]]*blacklist[[:space:]]+mtgpu' <<<"$modprobe_cfg" | sed 's/^/    /'
 else
     ok "modprobe carries no blacklist for mtgpu"
 fi
@@ -192,17 +222,30 @@ fi
 
 # ------------------------------------------------------------------- faults
 hdr "6. kernel fault scan (this boot)"
-faults="$(journalctl -k -b 0 2>/dev/null | grep -iE "$FAULT_RE" | grep -i mtgpu || true)"
-if [[ -n "$faults" ]]; then
-    bad "mtgpu kernel fault(s) logged this boot:"
-    printf '%s\n' "$faults" | sed 's/^/    /'
+# Read the kernel log ONCE into a file. A file-backed grep has no producer,
+# so no SIGPIPE/pipefail inversion (see section 5), and an empty read can be
+# reported as a failure instead of silently passing every scan below.
+KLOG="$(mktemp "${TMPDIR:-/tmp}/boot-verify-klog.XXXXXX")"
+# shellcheck disable=SC2064
+trap "rm -f '$KLOG'" EXIT
+journalctl -k -b 0 >"$KLOG" 2>/dev/null
+if [[ ! -s "$KLOG" ]]; then
+    bad "kernel log read returned no data (journalctl -k -b 0 failed) - the fault and XID scans below cannot be trusted"
 else
-    ok "no mtgpu BUG/Oops/NULL-dereference in the kernel log this boot"
-fi
-if journalctl -k -b 0 2>/dev/null | grep -q 'Invalid cmd_type'; then
-    bad "the current boot logged 'Invalid cmd_type' (incompatible runtime ABI)"
-else
-    ok "no 'Invalid cmd_type' entry this boot"
+    log "  kernel log for this boot: $(wc -l <"$KLOG") lines"
+    faults="$(grep -iE "$FAULT_RE" "$KLOG" | grep -i mtgpu || true)"
+    if [[ -n "$faults" ]]; then
+        bad "mtgpu kernel fault(s) logged this boot:"
+        printf '%s\n' "$faults" | sed 's/^/    /'
+    else
+        ok "no mtgpu BUG/Oops/NULL-dereference in the kernel log this boot"
+    fi
+    if grep -q 'Invalid cmd_type' "$KLOG"; then
+        bad "the current boot logged 'Invalid cmd_type' (incompatible runtime ABI)"
+        grep 'Invalid cmd_type' "$KLOG" | sed 's/^/    /'
+    else
+        ok "no 'Invalid cmd_type' entry this boot"
+    fi
 fi
 
 # ------------------------------------------------------------------ XID record
@@ -214,13 +257,24 @@ fi
 # filesystem. See docs/root-cause-mtgpu-xid-initramfs-2026-11-27.md and
 # docs/hardware-validation-2026-11-30.md.
 hdr "6b. vendor XID record (mt-root-path fix)"
-if journalctl -k -b 0 2>/dev/null | grep -q 'captured real root for workqueue'; then
-    ok "driver captured the real root at module init"
-    journalctl -k -b 0 2>/dev/null | grep 'captured real root' | sed 's/^/    /'
+# This check used to be inverted: `journalctl | grep -q` under pipefail
+# reported 141 on a MATCH, so it warned exactly when the fix was present and
+# would have gone quiet when it was absent. File-backed grep from section 6
+# (or an explicit empty-read failure) fixes both directions.
+if [[ -s "$KLOG" ]]; then
+    if grep -q 'captured real root for workqueue' "$KLOG"; then
+        ok "driver captured the real root at module init"
+        grep 'captured real root' "$KLOG" | sed 's/^/    /'
+    else
+        wrn "no 'captured real root' line this boot (check build_version below)"
+        grep -m1 'MTGPU Driver Version' "$KLOG" | sed 's/^/    /' \
+            || log "    (no MTGPU Driver Version line either)"
+    fi
+    xid_fail="$(grep -E 'Failed to create directory: /var/log/mtgpu|xid_record file create fd failed' "$KLOG" || true)"
 else
-    wrn "no 'captured real root' line this boot (check build_version)"
+    wrn "kernel log unavailable - cannot confirm the mt-root-path line this boot"
+    xid_fail=""
 fi
-xid_fail="$(journalctl -k -b 0 2>/dev/null | grep -E 'Failed to create directory: /var/log/mtgpu|xid_record file create fd failed' || true)"
 if [[ -n "$xid_fail" ]]; then
     bad "XID record directory creation failed this boot:"
     printf '%s\n' "$xid_fail" | sed 's/^/    /'
@@ -263,7 +317,7 @@ if command -v musaInfo >/dev/null 2>&1; then
     log "  musaInfo: $(command -v musaInfo)"
     if out="$(timeout 30 musaInfo 2>&1)"; then
         printf '%s\n' "$out" | sed 's/^/    /'
-        if printf '%s' "$out" | grep -qi 'S30'; then
+        if grep -qi 'S30' <<<"$out"; then
             ok "musaInfo detected the MTT S30"
         else
             wrn "musaInfo ran but did not report the S30"

@@ -112,9 +112,17 @@ if [[ -f "$PROJECT/packaging/cuda-compat/bin/nvcc" ]]; then
         shim="${pair%%:*}"; pfx="${pair##*:}"
         lib="$ROOT/lib64/$shim"
         [[ -f "$lib" ]] || { bad "missing shim $shim"; continue; }
+        # Read the relocation table once per library, then match on a
+        # here-string. The previous `readelf -r | grep -q` ran under
+        # `set -o pipefail`: readelf output for a shim exceeds the 64 KiB pipe
+        # buffer, so grep -q exiting on the first match killed readelf with
+        # SIGPIPE (141) and `&& continue` was skipped for symbols that WERE
+        # present - a false "unresolved entry point". It also re-ran readelf
+        # once per symbol (O(n) full-table parses per library).
+        relocs="$(readelf -r "$lib" 2>/dev/null || true)"
         while read -r sym; do
             [[ -n "$sym" ]] || continue
-            readelf -r "$lib" 2>/dev/null | grep -q "$sym" && continue
+            grep -q "$sym" <<<"$relocs" && continue
             grep -q "U $sym\$" <(nm -D "$lib") || missing=$((missing + 1))
         done < <(nm -D --defined-only "$lib" | awk -v p="^$pfx" '$3 ~ p {print $3}')
     done

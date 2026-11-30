@@ -25,6 +25,40 @@ For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
 
+### Updates — 2026-11-30 (session 2: boot gate closed + 1.99x faster LLM inference)
+
+- **The corrected boot gate now passes under real systemd: 19 passed, 0
+  failed, 0 warnings.** The one-shot `musa-boot-verify.service` was started
+  directly on this boot, so the outstanding "one clean systemd run" item is
+  closed with evidence
+  (`/var/log/musa-fedora/compute-mode-boot-20261130T063032Z.log`,
+  `RESULT: PASS — MUSA compute mode survived the reboot`). The earlier
+  `17/1/1` result came from the pre-fix script that was still on disk at
+  04:46; the harness defects it exposed are documented in
+  [root-cause-verify-harness-2026-11-30](docs/root-cause-verify-harness-2026-11-30.md).
+- **LLM inference on the S30 is now 1.99x faster: 12.40 → 24.68 tok/s**
+  (TinyLlama-1.1B Q8_0, same host, same model, byte-identical output). The
+  Q8_0 GEMV kernel was rewritten for the S30's actual hardware: one 128-lane
+  warp per row, 16-byte payload loads, one fp16 scale conversion per 16
+  weights, and a 32-lane segmented shuffle reduction combined through shared
+  memory. The GEMV itself went from 14.9 → 28.4 GB/s against a **measured**
+  streaming-read roofline of 54.6–58.6 GB/s. Design, measurements, rejected
+  variants and a benchmark-methodology error that briefly inflated the
+  numbers are in
+  [s30-gemv-optimization](docs/s30-gemv-optimization.md); the benchmark is
+  reproducible with `tests/musa-infer/gemv-bench.sh`.
+- **mp_10 facts measured rather than assumed:** the hardware warp is 128
+  lanes, `__shfl_down_sync` is 32-lane segmented, and `__MUSA_ARCH__` is 100 —
+  which puts the SDK's tensor-core MMA intrinsics (`>= 800`) out of reach on
+  this GPU while `__dp4a` is available but unusable against fp32
+  activations.
+- **Gate battery on this boot:** `verify-musa.sh --skip-memcpy` 15/0/2,
+  `tests/cuda-compat/run.sh` 17/0/0, `tests/musa-infer/run.sh` PASS,
+  `s30-perf.sh` PASS, `test-vaapi.sh` 14/0/0, `verify-copr-chroots.sh` 24/24
+  (all eight packages current and `state=succeeded` in all five chroots of
+  both COPR projects). Record:
+  [hardware-validation-2026-11-30-session2](docs/hardware-validation-2026-11-30-session2.md).
+
 ### Updates — 2026-11-30 (session: 3.1.0-20 post-reboot evidence + harness root causes)
 
 - **`mtgpu-dkms 3.1.0-20` is proven on the first boot that carried it**

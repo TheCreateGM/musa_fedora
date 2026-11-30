@@ -229,6 +229,28 @@ What this project actually recommends, in order of measured effect:
 5. **Double-buffer with streams** — 1.11×–1.14× measured, worthwhile but modest.
 6. **Do not bother with cache carveout** — unsupported (801) on mp_10.
 
+## Device-memory read roofline and the Q8_0 GEMV
+
+A streaming-read kernel over a freshly filled device buffer measures the S30's
+usable read bandwidth (not the 272 GB/s theoretical figure above):
+
+| Buffer | Pure read |
+|---|---|
+| 64 MiB | 58.3 GB/s |
+| 256 MiB | 58.6 GB/s |
+| 1 GiB | 56.6 GB/s |
+| 2 GiB | 54.6 GB/s |
+
+The figure barely moves with buffer size, so it is DRAM bandwidth rather than
+cache reuse. The Q8_0 GEMV that carries LLM inference runs at **28-30 GB/s**
+after the 2026-11-30 optimization (14.9 GB/s before it), i.e. about half of the
+roofline. The remaining gap is not reachable by reducing the activation
+traffic: the register-blocked variants that reuse one activation across
+several weight rows were measured and are *slower* on this architecture
+(12.5-13.8 GB/s) because the extra live registers spill. Details, including a
+benchmark-methodology error that briefly inflated the roofline
+comparison, are in [s30-gemv-optimization.md](s30-gemv-optimization.md).
+
 ## Known limitations
 
 - These are single-GPU, single-run-of-record measurements on one host; figures

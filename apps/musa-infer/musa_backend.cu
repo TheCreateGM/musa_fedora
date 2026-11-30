@@ -27,36 +27,83 @@ __device__ __forceinline__ float half_bits_to_float(unsigned short h) {
     return __half2float(__ushort_as_half(h));
 }
 
-__device__ float warp_sum(float acc) {
-    for (int off = 16; off > 0; off >>= 1) acc += __shfl_down_sync(0xffffffffu, acc, off);
-    return acc;
-}
-
 // Q8_0 payloads are repacked on the device into 32-byte payloads and a packed
 // fp16 scale array. In the on-disk layout every 34-byte block puts the 2-byte
 // scale in its own cache sector, which costs more bandwidth than the payload;
 // separating the arrays makes payload reads exactly one sector per block and
 // scales one sector per 16 blocks.
-// Four independent accumulator chains per lane keep four payload/scalar loads
-// in flight; one accumulator per lane leaves the warp with too few outstanding
-// requests to reach the S30's streaming bandwidth. The row total is valid in
-// lane 0 after warp_sum in the caller.
-__device__ __forceinline__ float q8_row_dot(const unsigned char* __restrict__ qs,
-                                            const unsigned short* __restrict__ dsc,
-                                            const float* __restrict__ x, int blocks, int lane) {
-    const signed char* q = reinterpret_cast<const signed char*>(qs);
-    float a0 = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
-    int b = 0;
-    for (; b + 3 < blocks; b += 4) {
-        a0 += half_bits_to_float(dsc[b + 0]) * static_cast<float>(q[(b + 0) * 32 + lane]) * x[(b + 0) * 32 + lane];
-        a1 += half_bits_to_float(dsc[b + 1]) * static_cast<float>(q[(b + 1) * 32 + lane]) * x[(b + 1) * 32 + lane];
-        a2 += half_bits_to_float(dsc[b + 2]) * static_cast<float>(q[(b + 2) * 32 + lane]) * x[(b + 2) * 32 + lane];
-        a3 += half_bits_to_float(dsc[b + 3]) * static_cast<float>(q[(b + 3) * 32 + lane]) * x[(b + 3) * 32 + lane];
+//
+// The S30 (mp_10) has a 128-lane hardware warp whose shuffles are 32-lane
+// segmented, so one row is processed by a full 128-lane warp: every lane
+// loads 16 contiguous payload bytes (uint4), which needs four times fewer
+// load instructions than the previous one-byte-per-lane scheme and keeps
+// every sector fully consumed. A lane owns half of one 32-byte block, so it
+// performs exactly one fp16->fp32 scale conversion per 16 weights instead
+// of one per weight.
+//
+// The row total is produced by a 32-lane segmented shuffle reduction plus a
+// shared-memory combine of the four segments (reduce128 below).
+__device__ __forceinline__ float q8_lane_dot(const unsigned char* __restrict__ qrow,
+                                             const unsigned short* __restrict__ dsc_row,
+                                             const float* __restrict__ x,
+                                             int blocks, int lane) {
+    const uint4* q4 = reinterpret_cast<const uint4*>(qrow);
+    const float4* x4 = reinterpret_cast<const float4*>(x);
+    const int full = blocks >> 6;            /* 64 blocks (2 KiB) per iteration */
+    float acc = 0.f;
+    for (int it = 0; it < full; ++it) {
+        const int blk = it * 64 + (lane >> 1);
+        const float s = half_bits_to_float(dsc_row[blk]);
+        const uint4 v = q4[it * 128 + lane];
+        const signed char* w = reinterpret_cast<const signed char*>(&v);
+        const float4* xb = x4 + (blk * 8 + (lane & 1) * 4);
+        const float4 x0 = xb[0], x1 = xb[1], x2 = xb[2], x3 = xb[3];
+        float p0 = 0.f, p1 = 0.f, p2 = 0.f, p3 = 0.f;
+        p0 += static_cast<float>(w[0]) * x0.x + static_cast<float>(w[1]) * x0.y;
+        p1 += static_cast<float>(w[2]) * x0.z + static_cast<float>(w[3]) * x0.w;
+        p2 += static_cast<float>(w[4]) * x1.x + static_cast<float>(w[5]) * x1.y;
+        p3 += static_cast<float>(w[6]) * x1.z + static_cast<float>(w[7]) * x1.w;
+        p0 += static_cast<float>(w[8]) * x2.x + static_cast<float>(w[9]) * x2.y;
+        p1 += static_cast<float>(w[10]) * x2.z + static_cast<float>(w[11]) * x2.w;
+        p2 += static_cast<float>(w[12]) * x3.x + static_cast<float>(w[13]) * x3.y;
+        p3 += static_cast<float>(w[14]) * x3.z + static_cast<float>(w[15]) * x3.w;
+        acc += s * ((p0 + p1) + (p2 + p3));
     }
-    for (; b < blocks; ++b) {
-        a0 += half_bits_to_float(dsc[b]) * static_cast<float>(q[b * 32 + lane]) * x[b * 32 + lane];
+    const int rest = full << 6;
+    if (rest < blocks) {
+        const int blk = rest + (lane >> 1);
+        if (blk < blocks) {
+            const float s = half_bits_to_float(dsc_row[blk]);
+            const uint4* q4t = reinterpret_cast<const uint4*>(qrow + static_cast<size_t>(rest) * 32);
+            const uint4 v = q4t[lane];
+            const signed char* w = reinterpret_cast<const signed char*>(&v);
+            const float4* xb = x4 + (blk * 8 + (lane & 1) * 4);
+            const float4 x0 = xb[0], x1 = xb[1], x2 = xb[2], x3 = xb[3];
+            float p0 = 0.f, p1 = 0.f, p2 = 0.f, p3 = 0.f;
+            p0 += static_cast<float>(w[0]) * x0.x + static_cast<float>(w[1]) * x0.y;
+            p1 += static_cast<float>(w[2]) * x0.z + static_cast<float>(w[3]) * x0.w;
+            p2 += static_cast<float>(w[4]) * x1.x + static_cast<float>(w[5]) * x1.y;
+            p3 += static_cast<float>(w[6]) * x1.z + static_cast<float>(w[7]) * x1.w;
+            p0 += static_cast<float>(w[8]) * x2.x + static_cast<float>(w[9]) * x2.y;
+            p1 += static_cast<float>(w[10]) * x2.z + static_cast<float>(w[11]) * x2.w;
+            p2 += static_cast<float>(w[12]) * x3.x + static_cast<float>(w[13]) * x3.y;
+            p3 += static_cast<float>(w[14]) * x3.z + static_cast<float>(w[15]) * x3.w;
+            acc += s * ((p0 + p1) + (p2 + p3));
+        }
     }
-    return (a0 + a1) + (a2 + a3);
+    return acc;
+}
+
+// Sum `acc` over the 128 lanes of the warp. The shuffle is 32-lane segmented
+// on mp_10, so each segment's sum is parked in shared memory and the four
+// segment sums are added by lane 0 of the warp. The caller must place a
+// __syncthreads() between the two halves.
+__device__ __forceinline__ float reduce128(float acc, float* part, int warp_in_block) {
+    for (int o = 16; o > 0; o >>= 1) acc += __shfl_down_sync(0xffffffffu, acc, o);
+    if ((threadIdx.x & 31) == 0) {
+        part[warp_in_block * 4 + ((threadIdx.x >> 5) & 3)] = acc;
+    }
+    return acc;
 }
 
 __global__ void rmsnorm_kernel(float* out, const float* x, const float* w, int n, float eps) {
@@ -77,16 +124,26 @@ __global__ void rmsnorm_kernel(float* out, const float* x, const float* w, int n
     for (int i = tid; i < n; i += blockDim.x) out[i] = x[i] * scale * w[i];
 }
 
-// One warp per output row, reading the repacked payloads described above.
+// One 128-lane hardware warp per output row, reading the repacked payloads
+// described above. The row total is finished by reduce128 + shared memory.
 __global__ void gemv_q8_kernel(float* out, const float* x, const unsigned char* qs,
                                const unsigned short* dsc, int rows, int cols) {
-    const int lane = threadIdx.x & 31;
-    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
-    if (warp >= rows) return;
-    const int blocks = cols / 32;
-    const size_t row = static_cast<size_t>(warp) * blocks;
-    const float acc = warp_sum(q8_row_dot(qs + row * 32, dsc + row, x, blocks, lane));
-    if (lane == 0) out[warp] = acc;
+    __shared__ float part[8];
+    const int lane = threadIdx.x & 127;
+    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 7;
+    const int warp_in_block = threadIdx.x >> 7;
+    float acc = 0.f;
+    if (warp < rows) {
+        const int blocks = cols / 32;
+        const size_t row = static_cast<size_t>(warp) * blocks;
+        acc = q8_lane_dot(qs + row * 32, dsc + row, x, blocks, lane);
+    }
+    reduce128(acc, part, warp_in_block);
+    __syncthreads();
+    if (lane == 0 && warp < rows) {
+        const float* p = part + warp_in_block * 4;
+        out[warp] = p[0] + p[1] + p[2] + p[3];
+    }
 }
 
 // Q, K and V projections in one launch: rows [0, dim) go to Q, the next kv
@@ -96,33 +153,51 @@ __global__ void gemv_q8_qkv_kernel(float* qout, float* kout, float* vout, const 
                                    const unsigned char* qk, const unsigned short* dk,
                                    const unsigned char* qv, const unsigned short* dv,
                                    int dim, int kv, int cols) {
-    const int lane = threadIdx.x & 31;
-    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
-    if (warp >= dim + 2 * kv) return;
-    const unsigned char* qs;
-    const unsigned short* dsc;
-    float* out;
-    int row;
-    if (warp < dim) { qs = qq; dsc = dq; out = qout; row = warp; }
-    else if (warp < dim + kv) { qs = qk; dsc = dk; out = kout; row = warp - dim; }
-    else { qs = qv; dsc = dv; out = vout; row = warp - dim - kv; }
-    const int blocks = cols / 32;
-    const size_t off = static_cast<size_t>(row) * blocks;
-    const float acc = warp_sum(q8_row_dot(qs + off * 32, dsc + off, x, blocks, lane));
-    if (lane == 0) out[row] = acc;
+    __shared__ float part[8];
+    const int lane = threadIdx.x & 127;
+    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 7;
+    const int warp_in_block = threadIdx.x >> 7;
+    float acc = 0.f;
+    float* out = nullptr;
+    int row = 0;
+    const unsigned char* qs = nullptr;
+    const unsigned short* dsc = nullptr;
+    if (warp < dim + 2 * kv) {
+        if (warp < dim) { qs = qq; dsc = dq; out = qout; row = warp; }
+        else if (warp < dim + kv) { qs = qk; dsc = dk; out = kout; row = warp - dim; }
+        else { qs = qv; dsc = dv; out = vout; row = warp - dim - kv; }
+        const int blocks = cols / 32;
+        const size_t off = static_cast<size_t>(row) * blocks;
+        acc = q8_lane_dot(qs + off * 32, dsc + off, x, blocks, lane);
+    }
+    reduce128(acc, part, warp_in_block);
+    __syncthreads();
+    if (lane == 0 && out != nullptr) {
+        const float* p = part + warp_in_block * 4;
+        out[row] = p[0] + p[1] + p[2] + p[3];
+    }
 }
 
 // Accumulating projection: dst[row] += dot(W[row], x). Used for attn_output and
 // ffn_down, which both feed a residual add.
 __global__ void gemv_q8_add_kernel(float* dst, const float* x, const unsigned char* qs,
                                    const unsigned short* dsc, int rows, int cols) {
-    const int lane = threadIdx.x & 31;
-    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
-    if (warp >= rows) return;
-    const int blocks = cols / 32;
-    const size_t row = static_cast<size_t>(warp) * blocks;
-    const float acc = warp_sum(q8_row_dot(qs + row * 32, dsc + row, x, blocks, lane));
-    if (lane == 0) dst[warp] += acc;
+    __shared__ float part[8];
+    const int lane = threadIdx.x & 127;
+    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 7;
+    const int warp_in_block = threadIdx.x >> 7;
+    float acc = 0.f;
+    if (warp < rows) {
+        const int blocks = cols / 32;
+        const size_t row = static_cast<size_t>(warp) * blocks;
+        acc = q8_lane_dot(qs + row * 32, dsc + row, x, blocks, lane);
+    }
+    reduce128(acc, part, warp_in_block);
+    __syncthreads();
+    if (lane == 0 && warp < rows) {
+        const float* p = part + warp_in_block * 4;
+        dst[warp] += p[0] + p[1] + p[2] + p[3];
+    }
 }
 
 // FFN gate and up projections for one row, followed by SwiGLU in the same
@@ -131,16 +206,32 @@ __global__ void ffn_swiglu_kernel(float* out, const float* x,
                                   const unsigned char* qg, const unsigned short* dg,
                                   const unsigned char* qu, const unsigned short* du,
                                   int rows, int cols) {
-    const int lane = threadIdx.x & 31;
-    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
-    if (warp >= rows) return;
-    const int blocks = cols / 32;
-    const size_t off = static_cast<size_t>(warp) * blocks;
-    const float ag = warp_sum(q8_row_dot(qg + off * 32, dg + off, x, blocks, lane));
-    const float au = warp_sum(q8_row_dot(qu + off * 32, du + off, x, blocks, lane));
-    if (lane == 0) {
-        const float g = ag;
-        out[warp] = (g / (1.f + expf(-g))) * au;
+    __shared__ float part[16];
+    const int lane = threadIdx.x & 127;
+    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 7;
+    const int warp_in_block = threadIdx.x >> 7;
+    float ag = 0.f, au = 0.f;
+    if (warp < rows) {
+        const int blocks = cols / 32;
+        const size_t off = static_cast<size_t>(warp) * blocks;
+        ag = q8_lane_dot(qg + off * 32, dg + off, x, blocks, lane);
+        au = q8_lane_dot(qu + off * 32, du + off, x, blocks, lane);
+    }
+    for (int o = 16; o > 0; o >>= 1) {
+        ag += __shfl_down_sync(0xffffffffu, ag, o);
+        au += __shfl_down_sync(0xffffffffu, au, o);
+    }
+    if ((threadIdx.x & 31) == 0) {
+        const int seg = (threadIdx.x >> 5) & 3;
+        part[warp_in_block * 8 + seg * 2 + 0] = ag;
+        part[warp_in_block * 8 + seg * 2 + 1] = au;
+    }
+    __syncthreads();
+    if (lane == 0 && warp < rows) {
+        const float* p = part + warp_in_block * 8;
+        float g = 0.f, u = 0.f;
+        for (int i = 0; i < 4; ++i) { g += p[i * 2 + 0]; u += p[i * 2 + 1]; }
+        out[warp] = (g / (1.f + expf(-g))) * u;
     }
 }
 
@@ -286,7 +377,7 @@ void launch_sequence(MusaEngineC* e, int token, int pos) {
         float** w = e->weights + MUSA_LAYER_BASE + l * MUSA_LAYER_TENSORS;
         rmsnorm_kernel<<<1, 256, 0, s>>>(e->xb, e->x, w[MUSA_ATTN_NORM], dim, c.rms_eps);
         unsigned short** d = e->scales + MUSA_LAYER_BASE + l * MUSA_LAYER_TENSORS;
-        gemv_q8_qkv_kernel<<<div_up(dim + 2 * kv, 8), 256, 0, s>>>(
+        gemv_q8_qkv_kernel<<<div_up(dim + 2 * kv, 2), 256, 0, s>>>(
             e->q, e->k, e->v, e->xb,
             reinterpret_cast<const unsigned char*>(w[MUSA_ATTN_Q]), d[MUSA_ATTN_Q],
             reinterpret_cast<const unsigned char*>(w[MUSA_ATTN_K]), d[MUSA_ATTN_K],
@@ -296,20 +387,20 @@ void launch_sequence(MusaEngineC* e, int token, int pos) {
         store_kv_kernel<<<1, 256, 0, s>>>(e->kcache, e->vcache, e->k, e->v, pos, l, c.seq_len, kv);
         attention_kernel<<<c.n_heads, 128, 0, s>>>(e->xb, e->q, e->kcache, e->vcache, pos, kv_mul, hd,
                                                     l, c.seq_len, kv);
-        gemv_q8_add_kernel<<<div_up(dim, 8), 256, 0, s>>>(
+        gemv_q8_add_kernel<<<div_up(dim, 2), 256, 0, s>>>(
             e->x, e->xb, reinterpret_cast<const unsigned char*>(w[MUSA_ATTN_OUT]), d[MUSA_ATTN_OUT], dim, dim);
 
         rmsnorm_kernel<<<1, 256, 0, s>>>(e->xb, e->x, w[MUSA_FFN_NORM], dim, c.rms_eps);
-        ffn_swiglu_kernel<<<div_up(c.hidden_dim, 8), 256, 0, s>>>(
+        ffn_swiglu_kernel<<<div_up(c.hidden_dim, 2), 256, 0, s>>>(
             e->hb, e->xb, reinterpret_cast<const unsigned char*>(w[MUSA_FFN_GATE]), d[MUSA_FFN_GATE],
             reinterpret_cast<const unsigned char*>(w[MUSA_FFN_UP]), d[MUSA_FFN_UP], c.hidden_dim, dim);
-        gemv_q8_add_kernel<<<div_up(dim, 8), 256, 0, s>>>(
+        gemv_q8_add_kernel<<<div_up(dim, 2), 256, 0, s>>>(
             e->x, e->hb, reinterpret_cast<const unsigned char*>(w[MUSA_FFN_DOWN]), d[MUSA_FFN_DOWN], dim, c.hidden_dim);
     }
 
     rmsnorm_kernel<<<1, 256, 0, s>>>(e->x, e->x, e->weights[MUSA_NORM], dim, c.rms_eps);
     const int out_slot = c.has_output_weight ? MUSA_OUT : MUSA_EMB;
-    gemv_q8_kernel<<<div_up(c.vocab_size, 8), 256, 0, s>>>(
+    gemv_q8_kernel<<<div_up(c.vocab_size, 2), 256, 0, s>>>(
         e->logits, e->x, reinterpret_cast<const unsigned char*>(e->weights[out_slot]), e->scales[out_slot],
         c.vocab_size, dim);
 }

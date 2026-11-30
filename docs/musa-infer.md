@@ -121,6 +121,24 @@ trivial kernels replays correctly, so it is not a node-count limit; it is the
 driver's handling of this kernel mix. The graph code was removed rather than
 shipped as a crashing option.
 
+## Throughput after the 2026-11-30 GEMV optimization
+
+The Q8_0 GEMV kernel was rewritten on 2026-11-30 (one 128-lane hardware warp
+per row, 16-byte payload loads, one fp16 scale conversion per 16 weights).
+Measured on the same host and model:
+
+```text
+before: MUSA_INFER_SPEED: prompt=0.403s (12.42 tok/s) generate=2.582s (12.40 tok/s) tokens=32
+after : MUSA_INFER_SPEED: prompt=0.199s (25.14 tok/s) generate=1.297s (24.68 tok/s) tokens=32
+```
+
+That is a **1.99x** end-to-end gain with byte-identical generated text; the
+GPU/CPU comparison stays at `max_abs=8.9e-05`, `top1_same=10/10`. The design,
+the measurements, the rejected variants and a benchmark-methodology error that
+inflated an earlier figure are documented in
+[s30-gemv-optimization.md](s30-gemv-optimization.md). The kernel benchmark is
+reproducible with `tests/musa-infer/gemv-bench.sh`.
+
 ## Reproduce
 
 ```sh

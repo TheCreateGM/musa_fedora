@@ -16,6 +16,7 @@ statement that the GPU is currently available. The current host baseline is the
 | Host runtime API | Verified | `tests/musart-smoke.c` passes on the S30 |
 | S30 code-generation target | Verified on hardware | MUSA 5.2.0 `mcc` `mp_10` vector-add ran; 1,048,576 adds verified |
 | MUSA compute operations | Verified on hardware | SAXPY, shared reduction, atomics, constant memory, device math, 2D grid, D2D copy, and FP64 passed |
+| MUSA LLM inference (TinyLlama-1.1B Q8_0) | Verified on hardware | `tests/musa-infer/run.sh` passes; 24.68 tok/s generation after the 2026-11-30 GEMV optimization (was 12.40 tok/s); see [s30-gemv-optimization](s30-gemv-optimization.md) |
 | Headless Vulkan | Verified, limited | S30 ICD enumerates device/queue and creates/maps a buffer; no rendering or presentation tested |
 | Moore Threads OpenCL | Unavailable; archived ICD compute probe unsafe | Default loader sees MVGAL and Intel only; archived MobiMaliang 2.1.1 ICD compute probe triggered an `mtgpu` kernel Oops; see [current state](current-state-2026-11-17.md) |
 | End-to-end check | Historical result only | `scripts/verify-musa.sh`: 13 passed, 0 failed, 1 skipped on 2026-11-17; not rerun because current driver loading is blocked for safety |

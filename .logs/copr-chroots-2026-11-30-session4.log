@@ -1,0 +1,43 @@
+COPR verification for owner 'axogm' (api: https://copr.fedorainfracloud.org/api_3)
+
+== project musa-fedora ==
+  build 11408418 mtgpu-dkms 3.1.0-20 succeeded fedora-45-x86_64,fedora-eln-x86_64,fedora-44-x86_64,fedora-rawhide-x86_64,fedora-43-x86_64
+  build 11392834 mtgpu-firmware 3.1.0-5 succeeded fedora-43-x86_64
+  build 11408093 musa-cuda-compat 1.0.0-3.fc45 succeeded fedora-45-x86_64,fedora-eln-x86_64,fedora-43-x86_64,fedora-rawhide-x86_64,fedora-44-x86_64
+  build 11392835 musa-runtime 1.5.4-8 succeeded fedora-43-x86_64
+  build 11392839 musa-sdk 5.2.0-7 succeeded fedora-43-x86_64
+  build 11392838 musa-toolkit 3.1.0-6 succeeded fedora-43-x86_64
+  [32mPASS[0m latest build of every package reports state=succeeded
+  [32mPASS[0m chroot map matches the 5 enabled chroots for musa-fedora
+  [32mPASS[0m fedora-43-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-43-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-44-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-44-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-45-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-45-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-eln-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-eln-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-rawhide-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-rawhide-x86_64: newest published version equals the expected set for all 8 packages
+
+== project musa-mtt-s30 ==
+  build 11408426 mtgpu-dkms 3.1.0-20 succeeded fedora-45-x86_64,fedora-43-x86_64,fedora-44-x86_64,fedora-rawhide-x86_64,fedora-eln-x86_64
+  build 11388530 mtgpu-firmware 3.1.0-5 succeeded fedora-rawhide-x86_64,fedora-43-x86_64,fedora-44-x86_64,fedora-eln-x86_64,fedora-45-x86_64
+  build 11408094 musa-cuda-compat 1.0.0-3.fc45 succeeded fedora-eln-x86_64,fedora-43-x86_64,fedora-45-x86_64,fedora-rawhide-x86_64,fedora-44-x86_64
+  build 11392497 musa-runtime 1.5.4-8 succeeded fedora-rawhide-x86_64,fedora-45-x86_64,fedora-44-x86_64,fedora-eln-x86_64,fedora-43-x86_64
+  build 11388533 musa-sdk 5.2.0-7 succeeded fedora-44-x86_64,fedora-eln-x86_64,fedora-45-x86_64,fedora-rawhide-x86_64,fedora-43-x86_64
+  build 11388920 musa-toolkit 3.1.0-6 succeeded fedora-45-x86_64,fedora-43-x86_64,fedora-eln-x86_64,fedora-44-x86_64,fedora-rawhide-x86_64
+  [32mPASS[0m latest build of every package reports state=succeeded
+  [32mPASS[0m chroot map matches the 5 enabled chroots for musa-mtt-s30
+  [32mPASS[0m fedora-43-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-43-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-44-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-44-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-45-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-45-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-eln-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-eln-x86_64: newest published version equals the expected set for all 8 packages
+  [32mPASS[0m fedora-rawhide-x86_64: all 8 expected artifact sets present
+  [32mPASS[0m fedora-rawhide-x86_64: newest published version equals the expected set for all 8 packages
+
+passed: 24   failed: 0

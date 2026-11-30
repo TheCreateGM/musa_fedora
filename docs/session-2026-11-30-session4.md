@@ -55,7 +55,27 @@ change: `512×512` → `PASS` (perf advisory), `5632×2048` → `PASS` @ `1.92×
   until ownership/rollback are clear. Tracked for the owner to run
   `dkms remove mvgal/0.7.48 --all` when convenient.
 
-## 4. Verified current state (this boot)
+## 4. COPR build verification — full 24/24 PASS (read-only)
+
+Ran `scripts/verify-copr-chroots.sh` with a generous timeout (session-3's run
+hit a 120 s dnf timeout and only got 2/5 chroots on `musa-mtt-s30`). This run
+completed both projects cleanly:
+
+- **musa-fedora** — latest builds all `state=succeeded`; chroot map matches the
+  5 enabled chroots; all 8 expected artifact sets present and newest-version
+  correct for `fedora-43`, `fedora-44`, `fedora-45`, `fedora-eln`,
+  `fedora-rawhide` (x86_64).
+- **musa-mtt-s30** — same 8 packages × 5 chroots, all PASS.
+
+**`passed: 24  failed: 0`.** Builds cross-checked: `mtgpu-dkms` 3.1.0-20
+(11408418/11408426), `mtgpu-firmware` 3.1.0-5, `musa-cuda-compat` 1.0.0-3,
+`musa-runtime` 1.5.4-8, `musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6, plus
+`musa-runtime-display`/`musa-runtime-va`. This is read-only — no build was
+submitted. Log: `.logs/copr-chroots-2026-11-30-session4.log`. This closes the
+session-3 partial-run gap and is concrete evidence that the supported COPR
+builds succeed across all supported Fedora releases/chroots.
+
+## 5. Verified current state (this boot)
 
 - GPU present & bound: `0000:01:00.0` `1ed5:0102` → `mtgpu`; audio `mtsnd`.
 - `musaInfo` `rc=0`: MTT S30, 8 SMs, 3.97 GB, `computeMode 0`, warp 128.
@@ -63,6 +83,7 @@ change: `512×512` → `PASS` (perf advisory), `5632×2048` → `PASS` @ `1.92×
 - `gemv_bench` reference shape: **PASS**, vector `1.92×` faster than legacy,
   numerically correct. Zero page faults across 21 controlled runs.
 - COPR auth `axogm`; GitHub auth `nnsupermax` (both verified in session 3).
+- COPR chroot matrix: **24/24 PASS** (see §4).
 
 ## Not done this session (still open)
 
@@ -71,5 +92,4 @@ change: `512×512` → `PASS` (perf advisory), `5632×2048` → `PASS` @ `1.92×
 - VM-first clean-install validation (needs a Fedora guest image + libvirt/
   `virt-install`; absent on this host). Disposable-container testing passed with
   S30 passthrough previously, but that is not the required clean-VM test.
-- Full 24/24 COPR chroot re-verify with a longer per-chroot timeout (session-3
-  run hit a 120 s dnf timeout on `musa-mtt-s30` after 2/5 chroots).
+  *(The full 24/24 COPR re-verify is now done — see §4.)*

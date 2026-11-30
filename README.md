@@ -54,13 +54,19 @@ old base package shipping vendor Mesa DRI drivers), see
   [root-cause-verify-harness-2026-11-30](docs/root-cause-verify-harness-2026-11-30.md).
 - **Re-verification after the fixes:** live gate replay **18/0/0** (6b now
   `[ OK ] driver captured the real root at module init`), the same replay
-  against a stubbed boot state **18/0/0** (self-exclusion branch),`verify-musa.sh
+  against a stubbed boot state **18/0/0** (self-exclusion branch),
+  `verify-musa.sh
   --skip-memcpy` **15/0/2**, `tests/cuda-compat/run.sh` **17/0/0** (its ABI
   gate now reads the relocation table once per library instead of once per
   symbol), and `verify-copr-chroots.sh` **24/24** — `mtgpu-dkms` 3.1.0-20 and
   the full 8-package set at the expected versions in all 5 chroots of both
-  projects. One clean *systemd* run of the corrected gate is still owed at
-  the next boot; the one-shot unit is re-armed for it.
+  projects. Other gates on the same boot: `check-musa-env.sh` **PASS**,
+  `s30-perf.sh` **PERF_STATUS: PASS** (pinned H2D 6.3 / D2H 6.5 GB/s,
+  2.7 µs/launch, 52.0 GB/s triad, 1.14× overlap, no new mtgpu kernel
+  message), `tests/musa-infer` **PASS** (TinyLlama-1.1B Q8 on the S30) and
+  `test-vaapi.sh` **14/0/0** (H.264 encode round trip). One clean
+  *systemd* run of the corrected gate is still owed at the next boot; the
+  one-shot unit is re-armed for it.
 
 ### Updates — 2026-11-27 (session 4: musify-text + CMake discovery)
 

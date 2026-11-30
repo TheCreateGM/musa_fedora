@@ -142,6 +142,10 @@ systemd run (11-24, 11-26, 11-30).
 | `scripts/verify-musa.sh --skip-memcpy` | **15 passed, 0 failed, 2 skipped** (unchanged baseline) |
 | `tests/cuda-compat/run.sh` | **17 passed, 0 failed, 0 skipped** |
 | `scripts/verify-copr-chroots.sh` | **24 passed, 0 failed** (8 package versions × 5 chroots × both projects; `.logs/copr-chroots-2026-11-30-session3.log`) |
+| `scripts/check-musa-env.sh` | **MUSA_ENV_STATUS: PASS** (1.5.4 runtime ahead of the 5.2 SDK dirs) |
+| `scripts/s30-perf.sh` | **PERF_STATUS: PASS (1 skipped)** — first perf run with the -20 module loaded: pinned H2D 6.3 / D2H 6.5 GB/s, 2.7 µs/launch over 2000 launches, 52.0 GB/s triad at `blockDim=1024`, 1.14× two-stream overlap, `PreferShared` still `notSupported` (801), **no new mtgpu kernel message** during the run |
+| `tests/musa-infer/run.sh` | **MUSA_INFER_TEST: PASS** — TinyLlama-1.1B Q8 CPU-vs-GPU compare, greedy decode and chat template all match on the S30 |
+| `scripts/hardware/test-vaapi.sh` | **14 passed, 0 failed, 0 skipped** — `vaInitialize` on the S30, 20 profiles, `h264_vaapi` round trip (425503-byte stream decodes cleanly), no fault in the kernel log |
 | isolated container install of the -20 set (Phase 1b) | 13 passed, 0 failed |
 
 No package, kernel, firmware, module or display configuration was changed by
@@ -149,7 +153,9 @@ the harness fix — three read-only scripts only.
 
 ## Post-reboot evidence
 
-(One clean *systemd* run of the corrected gate is still outstanding: the
-one-shot unit is re-armed and its next result is appended here. The
-hardware-level part of Phase 2 — driver init, real-root capture, on-disk XID
-record — is already evidenced above from this boot's journal and filesystem.)
+Everything in the table above ran on the 04:46 boot carrying `mtgpu-dkms`
+3.1.0-20 — GPU detection, driver init, memory/compute execution, VA encode,
+LLM inference, performance and a fault-free kernel log. One clean *systemd*
+run of the corrected gate is still outstanding: the one-shot unit is
+re-armed (`systemctl status musa-boot-verify.service` shows `enabled`) and its
+result at the next reboot is appended here.

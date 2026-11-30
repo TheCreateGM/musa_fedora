@@ -108,11 +108,18 @@ worked around:
    are signed with the new key; the `1.0.0-2` cuda-compat rebuild was
    re-signed after its header fix).
 4. Importing the new key into the system RPM keyring needs `pkexec`
-   (`pkexec rpm --import <abs-path>.asc`). As of the end of this session the
-   authorization dialog had not been answered; until it completes, `rpm -K`
-   against the system keyring reports the new signatures as unknown, while
-   `scripts/rpm-signing.sh verify` (temporary keyring) reports 8/8 OK.
-   Copr-published packages are unaffected — Copr re-signs with its own key.
+   (`pkexec rpm --import <abs-path>.asc`). At the end of that session the
+   dialog had not been answered; it was completed shortly after — the keyring
+   now carries `gpg-pubkey-bfab85e6884c116daa985df0c2b44b18e3841dc2` with
+   install time **2026-11-27 04:07 UTC**. Re-verified 2026-11-30: after
+   signing the current local set (`mtgpu-dkms` 3.1.0-20 …
+   `musa-cuda-compat` 1.0.0-3, `SIGNED_PACKAGES: 8`), plain `rpm -K` reports
+   **`digests signatures OK` for 8/8** against the system keyring and
+   `scripts/rpm-signing.sh verify` reports `VERIFIED_PACKAGES: 8`.
+   Copr-published packages are unaffected — Copr re-signs with its own key
+   (both project keys are in the keyring:
+   `gpg-pubkey-0f9e1b00…` for `musa-fedora`, `gpg-pubkey-ee845883…` for
+   `musa-mtt-s30`).
 
 ## Creating the key
 

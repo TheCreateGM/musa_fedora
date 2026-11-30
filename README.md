@@ -460,7 +460,8 @@ The project targets the vendor's own S30 stack — **mtgpu driver 3.1.0** plus
 
 ## Status
 
-**Current host (2026-11-25):** compute mode is enabled and has survived real
+**Current host (re-verified 2026-11-30, kernel 7.3.6-300.fc45.x86_64):**
+compute mode is enabled and has survived real
 reboots. `/etc/modprobe.d` no longer blacklists `mtgpu`, the regenerated
 initramfs carries no blacklist, and udev matches the S30's PCI modalias to
 `kmod load mtgpu`. The module is live with the documented headless parameters
@@ -471,26 +472,32 @@ removes the 2026-11-23 GDM crash condition. The previous boot-time block is
 preserved in `/var/backups/musa-fedora-compute-mode/20261124T020848Z/` and can
 be restored with `scripts/compute-mode.sh disable`.
 
-**Installed set (verified 2026-11-27, `rpm -q`):** `mtgpu-dkms` 3.1.0-16
-(objtool fallback; installed 2026-11-27 00:09 UTC, DKMS built the running
-7.3.4 module at 00:09 before the 00:11 boot, `vermagic 7.3.4-300.fc45.x86_64`),
+**Installed set (verified 2026-11-30, `rpm -q`):** `mtgpu-dkms` 3.1.0-20
+(`mt-root-path` XID record-file fix; installed 2026-11-30 via `pkexec dnf
+install`, DKMS rebuilt the module for the running kernel
+7.3.6-300.fc45.x86_64, hardware-proven on the 04:46 boot — see
+[hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md)),
 `mtgpu-firmware` 3.1.0-5, `musa-runtime` 1.5.4-8, `musa-runtime-va` 1.5.4-8,
-`musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6 (installed 00:10 UTC) and
-`musa-cuda-compat` 1.0.0-1 (`1.0.0-2` is built, signed, and published in
-COPR; the host `dnf` upgrade needs a `pkexec` authorization that was
-unanswered at the end of the 2026-11-27 session-4 run). The 16 KiB
-system/SVM heap-page fix of 3.1.0-15 is
-in 3.1.0-16 as well. RPM signatures: all eight local-build RPMs are signed
-with the rotated key `BFAB85E6884C116DAA985DF0C2B44B18E3841DC2` and verify
-via `scripts/rpm-signing.sh verify`; the system-keyring import of the new
-key (`pkexec rpm --import …`) is pending the same authorization — see
+`musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6 and `musa-cuda-compat` 1.0.0-3.
+The 16 KiB system/SVM heap-page fix of 3.1.0-15 and the objtool fallback of
+3.1.0-16 are carried in 3.1.0-20 as well. RPM signatures: the rotated key
+`BFAB85E6884C116DAA985DF0C2B44B18E3841DC2` is in the system RPM keyring
+(`gpg-pubkey-bfab85e6…`, imported 2026-11-27 04:07 UTC) and the current
+local eight-RPM set is signed with it — `rpm -K` reports **`digests
+signatures OK` 8/8** (re-signed and re-verified 2026-11-30;
+`scripts/rpm-signing.sh verify`: `VERIFIED_PACKAGES: 8`) — see
 [rpm-signing](docs/rpm-signing.md). `musa-runtime-display` remains deliberately
 **not installed** — the vendor Mesa DRI drivers crash GNOME Shell here.
 
-On the 2026-11-26 boot `scripts/verify-musa.sh --skip-memcpy` reports **15
-passed, 0 failed, 2 skipped** (the vendor memcpy test needs more host RAM than
-the capped test scope allows; OpenCL is absent). The table below records the
-2026-11-17 through 2026-11-26 hardware runs.
+On the 2026-11-30 boot (module 3.1.0-20) the full gate suite passed: the
+corrected boot gate **18 passed / 0 failed / 0 warnings**,
+`scripts/verify-musa.sh --skip-memcpy` **15 / 0 / 2** (the vendor memcpy test
+needs more host RAM than the capped test scope allows; OpenCL is absent),
+`tests/cuda-compat/run.sh` **17 / 0 / 0**, `scripts/verify-copr-chroots.sh`
+**24 / 24**, `scripts/s30-perf.sh` **PERF_STATUS: PASS**,
+`tests/musa-infer/run.sh` **PASS**, `scripts/hardware/test-vaapi.sh`
+**14 / 0 / 0**. The table below records the 2026-11-17 through 2026-11-30
+hardware runs.
 
 | Layer | State | Evidence |
 |---|---|---|
@@ -513,7 +520,8 @@ the capped test scope allows; OpenCL is absent). The table below records the
 | MUSA driver-API SONAME hygiene | **fixed 2026-11-26** | unowned 5.2.0 `/usr/lib64/libmusa.so.1` quarantined; `verify-musa.sh` now guards against a re-introduction |
 | Headless Vulkan | **verified, limited** | S30 device/queue, buffer allocation, and host-visible memory map passed; no rendering test |
 | Moore Threads OpenCL | **unavailable** | No MT ICD in the default loader; archived 2.1.1 ICD compute probe caused a kernel Oops (do not use) |
-| Copr publication | **verified 2026-11-27** | 10/10 chroots across both projects (five enabled in each, incl. `fedora-43` in `musa-fedora`) each publish the full artifact set at dkms 3.1.0-16, firmware 3.1.0-5, **runtime family 1.5.4-8**, sdk 5.2.0-7, toolkit 3.1.0-6, cuda-compat 1.0.0-2 (musify-text + CMake discovery; builds 11397615/11397626); `scripts/verify-copr-chroots.sh` reports **24/24** checks and cross-checks its chroot map against the COPR API (it reported 20/20 over the older 9-chroot map on 2026-11-26, when `fedora-43` in `musa-fedora` was not yet asserted), and all 22 build logs of the runtime-1.5.4-8 submission were inspected with 0 errors — see [COPR verification](docs/copr-verification-2026-11-26.md), [the 11-25 one](docs/copr-verification-2026-11-25.md) and [objtool fallback](docs/objtool-fallback-2026-11-25.md); build success does not qualify driver loading |
+| Copr publication | **verified 2026-11-30** | both projects publish the current set (dkms 3.1.0-20, firmware 3.1.0-5, runtime family 1.5.4-8, sdk 5.2.0-7, toolkit 3.1.0-6, cuda-compat 1.0.0-3) across fedora-43/44/45/rawhide/eln x86_64; `scripts/verify-copr-chroots.sh` reports **24/24**; the -20 builds are `axogm/musa-fedora` **11408418** and `axogm/musa-mtt-s30` **11408426**, both succeeded in all five chroots; the never-built legacy entries `libmusa`/`libdrm-mtgpu` were removed from `musa-fedora` (specs archived in musa-data); build success does not qualify driver loading — see [hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md) |
+| XID record-file fix (`mt-root-path`) | **verified 2026-11-30** | 3.1.0-20 captured the real root at module init (`sb_dev=0x26`); `xid_records` written at boot; the four `-ENOENT` failure lines absent from the 1385-line kernel log; root cause and proof: [root-cause-mtgpu-xid-initramfs-2026-11-27](docs/root-cause-mtgpu-xid-initramfs-2026-11-27.md) |
 | Driver rebuild from source | **verified 2026-11-23** | `scripts/build-kernel-driver.sh` rebuilds `mtgpu` for `7.3.4-300.fc45.x86_64`; vermagic matches and the module aliases equal the installed module's |
 | Fedora 45 container + GPU test (2026-11-25 set) | **verified** | all seven RPMs installed in a throwaway Fedora 45 container with scriptlets disabled; `musaInfo`, vendor `muMemcpyTest` (1 GiB), `musart-smoke`, and an `mcc` `mp_10` vector-add ran on the S30: `13 passed, 0 failed` |
 | Historical Fedora container + GPU test (2026-11-17) | **verified** | the five-RPM set installed in a throwaway container and its packaged runtime and `mcc` ran on the S30: `13 passed, 0 failed` |
@@ -583,18 +591,25 @@ recheck. Do not use the 5.2.0 runtime for S30 execution.
 * The verified host uses the vendor mtgpu 3.1.0 stack and MUSA runtime 1.5.4;
   MUSA 5.2.0 is used only for its compiler/headers. The 5.2 runtime is not
   compatible with this 3.1.0 driver ABI; do not substitute it for runtime 1.5.4.
-* The host-installed set at the 2026-11-23 controlled load was
-  `mtgpu-dkms` 3.1.0-11, `mtgpu-firmware` 3.1.0-4, `musa-runtime` 1.5.4-4,
-  `musa-sdk` 5.2.0-6, and `musa-toolkit` 3.1.0-3. COPR publishes
-  `mtgpu-dkms` 3.1.0-12 (tmpfiles event-report directories; see the
-  [COPR verification](docs/copr-verification-2026-11-23.md)) and
-  `musa-runtime` 1.5.4-5. Both were installed on 2026-11-24 during a boot in
-  which `mtgpu` was not loaded (a live-module replacement is refused by the
-  package helper); the host now runs `musa-runtime` 1.5.4-5,
-  `mtgpu-dkms` 3.1.0-12 and compute mode, with the boot-time blacklist no
-  longer active (see
-  [compute-mode-enabled-2026-11-24](docs/compute-mode-enabled-2026-11-24.md)).
-  Newer package builds are not evidence of runtime compatibility.
+* The host now runs the current published set (verified 2026-11-30:
+  `mtgpu-dkms` 3.1.0-20, `mtgpu-firmware` 3.1.0-5, `musa-runtime` 1.5.4-8,
+  `musa-runtime-va` 1.5.4-8, `musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6,
+  `musa-cuda-compat` 1.0.0-3) in compute mode, live-loaded on boot and
+  hardware-gated the same day
+  ([hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md)).
+  Both COPR projects (`axogm/musa-fedora`, `axogm/musa-mtt-s30`) publish
+  exactly these versions across fedora-43/44/45/rawhide/eln x86_64
+  (`scripts/verify-copr-chroots.sh` 24/24 on 2026-11-30). The historical
+  stale package entries `libmusa` and `libdrm-mtgpu` (MUSA 5.2.0 driver-API
+  triage specs, never built, incompatible with the validated 3.1.0/1.5.4
+  stack) were removed from `axogm/musa-fedora` on 2026-11-30; their specs
+  are archived under `musa-data/packages/legacy-5.2-triage-specs/` with the
+  rationale in
+  [gap-audit-2026-11-26](docs/gap-audit-2026-11-26.md). Newer package builds
+  are not evidence of runtime compatibility; the -20 set is.
+* A reboot is still required for one clean *systemd* run of the corrected
+  boot gate (`musa-boot-verify.service` is enabled and self-removes after
+  writing evidence); the script itself replayed 18/0/0 live on this boot.
 * A Fedora 45 container test and packaged compiler/runtime test on the physical
   S30 passed on 2026-11-17, with scriptlets suppressed. This is historical
   evidence from a prior loaded-driver state, not a test of the current boot.

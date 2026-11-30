@@ -32,9 +32,9 @@ EXPECTED=(
     "musa-runtime-display:1.5.4-8"
     "musa-sdk:5.2.0-7"
     "musa-toolkit:3.1.0-6"
-    "mtgpu-dkms:3.1.0-18"
+    "mtgpu-dkms:3.1.0-19"
     "mtgpu-firmware:3.1.0-5"
-    "musa-cuda-compat:1.0.0-2"
+    "musa-cuda-compat:1.0.0-3"
 )
 
 INCLUDE_SRC=0

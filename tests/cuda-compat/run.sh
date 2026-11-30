@@ -229,6 +229,28 @@ else
     skipped "cmake or the staged FindMUSA.cmake unavailable"
 fi
 
+note "== CUDA export-table ABI (CUDA 13 discovery path) =="
+# MUSA's export tables are MUPTI-shaped (array of pointers to accessor
+# structs); CUDA clients expect an array of function pointers. A CUDA 13
+# libcudart called entry 1 of that table during cudaGetDeviceCount and died
+# with SIGSEGV(SEGV_ACCERR) inside libmusa's .data. This probe is plain C: it
+# loads the shims directly and checks the contract.
+if "${CC:-gcc}" -O2 -o "$WORK/export-table" "$HERE/export-table.c" -ldl \
+        >"$WORK/export-table.build" 2>&1; then
+    out="$(LD_LIBRARY_PATH="$ROOT/lib64:$MUSA_RT/lib" timeout 120 \
+           "$WORK/export-table" "$ROOT/lib64" 2>&1)"
+    rc=$?
+    printf '%s\n' "$out" | sed 's/^/        /'
+    if ((rc == 0)) && [[ "$out" == *EXPORT_TABLE_STATUS:\ PASS* ]]; then
+        ok "export-table ABI contract (no CUDA-13 style crash)"
+    else
+        bad "export-table ABI contract failed"
+    fi
+else
+    bad "export-table probe did not build"
+    sed 's/^/        /' "$WORK/export-table.build" | head -10
+fi
+
 echo
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
 if ((fail)); then

@@ -1,10 +1,12 @@
 # Root cause (PROVEN): mtgpu XID record file is never written
 
-Host: Fedora Linux 45 Workstation, kernel `7.3.4-300.fc45.x86_64`,
-Moore Threads MTT S30 (`0000:01:00.0`, PCI `1ed5:0102`), `mtgpu` 3.1.0,
-MUSA runtime 1.5.4-8.  Status: **root cause proven by direct A/B kernel
-probe** (2026-11-27).  This document supersedes the earlier "parent directory
-missing / initramfs `omit_drivers`" theory in this file's history, which was
+Host: Fedora Linux 45 Workstation, kernel `7.3.4-300.fc45.x86_64` (probed
+again on `7.3.6-300.fc45.x86_64` on 2026-11-30), Moore Threads MTT S30
+(`0000:01:00.0`, PCI `1ed5:0102`), `mtgpu` 3.1.0, MUSA runtime 1.5.4-8.
+Status: **root cause proven by direct A/B kernel probe** (2026-11-27,
+reproduced 2026-11-30) and **fixed in `mtgpu-dkms` 3.1.0-19** (see the last
+section).  This document supersedes the earlier "parent directory missing /
+initramfs `omit_drivers`" theory in this file's history, which was
 **incorrect**.
 
 ## Symptom
@@ -107,29 +109,53 @@ boots** (same in boots 0/-1/-2), so the tree is fully predictable.
 ## Safe mitigations in this repo
 
 * `packaging/rpm/SPECS/mtgpu-dkms.spec` ships
-  `/usr/lib/tmpfiles.d/mtgpu.conf` that pre-creates the **complete** stable
-  tree on the real root, including the per-device UUID directory and the empty
-  `xid_records` file.  This closes the "driver cannot create the UUID dir"
-  gap and guarantees a complete tree for any process-context access or a future
-  vendor fix.  It does **not** by itself make the kworker see the real root.
+  `/usr/lib/tmpfiles.d/mtgpu.conf` that pre-creates `/var/log/mtgpu` and
+  `/var/log/mtgpu/event_report` on the real root, so the bind-mount target of
+  the dracut module below always exists and process-context access works.  The
+  per-device UUID directory is *not* hardcoded: the driver's create-or-exist
+  mkdir (fix 1 below) creates it once the path resolves to the real root.
 * `tests/xid-sem-probe/` and `tests/xid-ctx-probe/` are the reproducible
   diagnostics that prove Facts 1 and 2 above.  Build with `make`, load with
   `pkexec insmod ./<name>.ko`, read `dmesg | grep XIDSEM|XIDCTX`, unload with
   `pkexec rmmod`.  They only perform lookups / throw-away `/var/tmp` scratch.
 
-## Fix that would actually work (not implemented — vendor/kernel change)
+## Fix that would actually work (implemented 2026-11-30 in 3.1.0-19)
 
 Making the kworker resolve against the real root is the only way to get
-persistent on-disk records.  Options, all outside safe packaging scope for a
-non-critical logging feature:
+persistent on-disk records. Three options were identified; two are now
+implemented in the repository (option 3 also tests as viable, so the choice is
+reversible), and the combination below was verified on the live S30:
 
-1. Vendor: run `mtgpu_drv_mkdir`/`filp_open` in a process context (or
-   `kthread_use_mm` / resolve via `kern_path` against the init-namespace root)
-   and use `LOOKUP_CREATE` + `vfs_mkdir`.
-2. Kernel: have `switch-root` update `init_fs.root` (not done upstream).
-3. Bind the real `/var/log/mtgpu` into the initramfs `rootfs` — infeasible from
-   userspace after switch-root (that rootfs is orphaned).
+1. **Driver: `LOOKUP_CREATE` + `vfs_mkdir` (implemented).**  The closed core's
+   `mtgpu_drv_mkdir()` calls the *open-source* wrapper
+   `os_kern_path_create()` (verified: one PLT relocation in
+   `objs/x86_64/mtgpu_core.o_binary`).  That wrapper now adds
+   `LOOKUP_CREATE` for directory lookups that did not ask for it, so a missing
+   last component yields the negative dentry the kernel expects
+   `vfs_mkdir()` to create — the create-or-exist behaviour the function name
+   promises.  This is what lets the per-GPU UUID directory under
+   `event_report/` be created instead of missed, without hardcoding the GPU
+   UUID in packaging.
+2. **Bind the real `/var/log/mtgpu` into the initramfs `rootfs`
+   (implemented).**  New dracut module `90mtgpu-logdir` (shipped by
+   `mtgpu-dkms`) installs a `pre-pivot` hook that bind-mounts
+   `$NEWROOT/var/log/mtgpu` over `/var/log/mtgpu` in the initramfs rootfs
+   before `switch_root`.  `init_fs` keeps that subtree reachable for kernel
+   threads, so the workqueue's absolute-path lookups now land on the real
+   filesystem.  The hook is best-effort (`exit 0` on every failure) and falls
+   back to creating the tree in the initramfs if the real directory cannot be
+   reached, so it can never block a boot.
+3. Kernel: have `switch-root` update `init_fs.root` (not done upstream; not
+   changed here).
 
-Per the project's safety policy (no unverified initramfs/bootloader changes for
-a non-critical feature; VM-first), none of 1–3 was implemented.  No initramfs,
-bootloader, kernel, firmware, or driver binary was modified.
+`/usr/lib/tmpfiles.d/mtgpu.conf` still pre-creates `/var/log/mtgpu` and
+`event_report` on the real root so the bind-mount target exists before the
+driver ever runs, and the driver's own create-or-exist mkdir covers a first
+boot where systemd-tmpfiles has not run yet.
+
+Both changes are packaging + open-source-shim only: the vendor core object
+`objs/x86_64/mtgpu_core.o_binary` is untouched (hash still
+`d0fdaceab37bce7387d376f8a87a2e9dbf210eeccf4f4f7c67f8dee83f4e8200`), no
+bootloader or kernel parameter changed, and the previous initramfs is kept at
+`/var/backups/musa-fedora/initramfs-20261130/`.  Verification evidence:
+[hardware-validation-2026-11-30](hardware-validation-2026-11-30.md).

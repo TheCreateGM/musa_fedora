@@ -5,7 +5,7 @@
 
 Name:           musa-cuda-compat
 Version:        1.0.0
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        CUDA source compatibility layer for the MUSA runtime (MTT S30)
 
 License:        MIT
@@ -143,6 +143,24 @@ install -d %{buildroot}%{_mandir}/man1
 %{_mandir}/man1/musa-cuda-compat.1.gz
 
 %changelog
+* Mon Nov 30 2026 MUSA Fedora Team <musa@fedoraproject.org> - 1.0.0-3
+- Fix a hard crash in CUDA 13 clients (observed as every `ollama` runner
+  dying with SIGSEGV right after "discovering available GPUs"). MUSA 1.5.4's
+  muGetExportTable ignores the requested table id and returns its MUPTI
+  accessor table, whose entries are pointers to accessor structs; CUDA
+  expects an array of function pointers. cuGetExportTable in the shim now
+  validates the returned table (every non-NULL entry must live in an
+  executable mapping) and reports CUDA_ERROR_NOT_SUPPORTED with a NULL table
+  when it is not CUDA-ABI shaped. CUDA 13's discovery path then skips the
+  optional notifier instead of calling into libmusa's .data.
+- cudaGetExportTable now clears the caller's table pointer before forwarding,
+  so a client that ignores the return code sees NULL rather than a stale
+  pointer (musaGetExportTable returns NOT_SUPPORTED for every id).
+- Entry points with hand-written logic are excluded from the generated jump
+  tables (gen-cuda-compat.py gained an override list and asserts each
+  override still shadows an exported symbol and that its MUSA target exists).
+- New hardware test tests/cuda-compat/export-table.c checks the contract and
+  replays the CUDA 13 call pattern; the suite is 17/0/0 on the MTT S30.
 * Fri Nov 27 2026 MUSA Fedora Team <musa@fedoraproject.org> - 1.0.0-2
 - Add musify-text: CUDA<->MUSA source porting tool driven by the generated
   export-verified name maps; reports unmapped CUDA tokens and the entry

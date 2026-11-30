@@ -1,5 +1,9 @@
 /* libcuda shim: cuX -> muX
  * GENERATED -- ABI-identical tail-call jumps.
+ * Entry points with hand-written logic are built from
+ * src/*_overrides.c instead and are absent below:
+ *   cuGetExportTable -> muGetExportTable (src/cuda_overrides.c)
+ *   cudaGetExportTable -> musaGetExportTable (src/cudart_overrides.c)
  */
 	.text
 	.globl cuArray3DCreate_v2
@@ -312,11 +316,6 @@ cuGetErrorName:
 cuGetErrorString:
 	jmp muGetErrorString@PLT
 	.size cuGetErrorString, .-cuGetErrorString
-	.globl cuGetExportTable
-	.type cuGetExportTable, @function
-cuGetExportTable:
-	jmp muGetExportTable@PLT
-	.size cuGetExportTable, .-cuGetExportTable
 	.globl cuGetProcAddress
 	.type cuGetProcAddress, @function
 cuGetProcAddress:

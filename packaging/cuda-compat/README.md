@@ -37,6 +37,24 @@ CMAKE
   to mp_10 for the S30, links ONLY the 1.5.4 runtime, and force-includes
   musa_rt154_names.h so MUSA-named callers hit the exported symbol names.
 
+EXPORT TABLES (why two shim entry points are hand-written)
+  MUSA 1.5.4's muGetExportTable ignores the table id and always returns its
+  MUPTI accessor table: an array of pointers to accessor structs, where the
+  real functions are one level deeper. CUDA's export tables are arrays of
+  function pointers, so a CUDA client that calls table[i] lands in libmusa's
+  .data. CUDA 13's libcudart does exactly that during cudaGetDeviceCount
+  (it calls entry 1 of the table), which killed every CUDA-13 process with
+  SIGSEGV until 1.0.0-3.
+
+  The shim's cuGetExportTable therefore validates the table it received:
+  every non-NULL entry of the first eight must point into an executable
+  mapping. MUSA's MUPTI table fails that test and CUDA clients get
+  CUDA_ERROR_NOT_SUPPORTED with a NULL table - the optional profiler-notify
+  interface is reported unavailable rather than handed to the client as
+  callable-looking data. cudaGetExportTable clears the caller's pointer before
+  forwarding, because musaGetExportTable answers NOT_SUPPORTED for every id.
+  MUPTI tooling is unaffected: it links libmusa directly, not this shim.
+
 BUILD A PROGRAM
   nvcc -O2 -o app app.cu
   cmake -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc ..

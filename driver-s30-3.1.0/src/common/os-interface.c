@@ -4323,6 +4323,27 @@ struct dentry *os_kern_path_create(int dfd, const char *name,
 				   struct path *path,
 				   unsigned int lookup_flags)
 {
+	/*
+	 * The vendor core's mtgpu_drv_mkdir() (closed object, single caller of
+	 * this wrapper) looks the directory up with LOOKUP_DIRECTORY only.
+	 * fs/namei.c documents that a missing last component then yields
+	 * -ENOENT instead of a negative dentry, so the vfs_mkdir() that follows
+	 * never runs unless the directory already exists: the driver can find a
+	 * directory but cannot create one, and logs
+	 *
+	 *   Failed to create directory: /var/log/mtgpu, ret = -2
+	 *
+	 * on every boot, then "xid_record file create fd failed" because the
+	 * event-report tree it opens the record file in was never created.
+	 *
+	 * Adding LOOKUP_CREATE makes the lookup return the negative dentry the
+	 * kernel expects the caller to vfs_mkdir(), which restores the
+	 * create-or-exist behaviour the function name promises. The flag is only
+	 * added for directory lookups that did not ask for it, so a creating
+	 * lookup becomes no less strict about its result.
+	 */
+	if ((lookup_flags & LOOKUP_DIRECTORY) && !(lookup_flags & LOOKUP_CREATE))
+		lookup_flags |= LOOKUP_CREATE;
 #ifdef MT_VFS_MKDIR_RETURNS_DENTRY
 	struct mt_os_path *ctx = container_of(path, struct mt_os_path, path);
 

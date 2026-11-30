@@ -22,6 +22,17 @@ import sys
 
 API_MARKERS = ("MUSARTAPI", "MUSAAPI")
 
+# Entry points that need real logic instead of a tail call, because the MUSA
+# implementation is not a drop-in for the CUDA ABI. They live in hand-written C
+# under src/ and are excluded from the generated jump tables. The generator
+# asserts that each override still has a MUSA target in the libraries it
+# shadows, so a renamed MUSA symbol cannot silently disable the override's
+# build-time check.
+OVERRIDES = {
+    "cuGetExportTable": ("src/cuda_overrides.c", "muGetExportTable"),
+    "cudaGetExportTable": ("src/cudart_overrides.c", "musaGetExportTable"),
+}
+
 
 def exported(lib, prefixes):
     out = subprocess.run(["nm", "-D", "--defined-only", lib],
@@ -320,23 +331,44 @@ def main():
 
     # Jump tables: ABI-identical tail calls so -lcudart / -lcuda resolve.
     def write_jumps(path, syms, prefix_in, prefix_out, guard_comment):
+        skipped = []
         with open(path, "w") as fh:
-            fh.write(f"/* {guard_comment}\n * GENERATED -- ABI-identical tail-call jumps.\n */\n")
+            fh.write(f"/* {guard_comment}\n * GENERATED -- ABI-identical tail-call jumps.\n")
+            if OVERRIDES:
+                fh.write(" * Entry points with hand-written logic are built from\n"
+                         " * src/*_overrides.c instead and are absent below:\n")
+                for name, (src, tgt) in sorted(OVERRIDES.items()):
+                    fh.write(f" *   {name} -> {tgt} ({src})\n")
+            fh.write(" */\n")
             fh.write("\t.text\n")
             for s in sorted(syms):
                 if not s.startswith(prefix_in):
                     continue
                 tgt = prefix_out + s[len(prefix_in):]
+                if tgt in OVERRIDES:
+                    skipped.append(tgt)
+                    continue
                 fh.write(f"\t.globl {tgt}\n\t.type {tgt}, @function\n{tgt}:\n"
                          f"\tjmp {s}@PLT\n\t.size {tgt}, .-{tgt}\n")
             fh.write('\t.section .note.GNU-stack,"",@progbits\n')
-        return path
+        return skipped
 
-    write_jumps(os.path.join(args.out, "cudart_jumps.S"), rt_syms, "musa", "cuda",
-                "libcudart shim: cudaX -> musaX")
-    write_jumps(os.path.join(args.out, "cuda_jumps.S"), drv_syms, "mu", "cu",
-                "libcuda shim: cuX -> muX")
-    print(f"wrote mappings to {args.out}: {len(rt_map)} cuda names, {len(drv_map)} cu names")
+    rt_skipped = write_jumps(os.path.join(args.out, "cudart_jumps.S"), rt_syms,
+                             "musa", "cuda", "libcudart shim: cudaX -> musaX")
+    drv_skipped = write_jumps(os.path.join(args.out, "cuda_jumps.S"), drv_syms,
+                              "mu", "cu", "libcuda shim: cuX -> muX")
+    # Every override must shadow a symbol that is actually exported, and the
+    # MUSA target it forwards to must exist in the same library; otherwise the
+    # hand-written file would not link (shims are built with --no-undefined).
+    for name, (src, tgt) in sorted(OVERRIDES.items()):
+        if name in rt_skipped:
+            assert tgt in rt_syms, f"{name}: {tgt} not exported by the runtime"
+        elif name in drv_skipped:
+            assert tgt in drv_syms, f"{name}: {tgt} not exported by the driver"
+        else:
+            raise SystemExit(f"override {name} ({src}) shadows no exported symbol")
+    print(f"wrote mappings to {args.out}: {len(rt_map)} cuda names, {len(drv_map)} cu names, "
+          f"{len(OVERRIDES)} hand-written overrides")
     return 0
 
 

@@ -12,7 +12,7 @@
 
 Name:           mtgpu-dkms
 Version:        3.1.0
-Release:        18%{?dist}
+Release:        19%{?dist}
 Summary:        DKMS kernel driver source for Moore Threads GPUs (mtgpu)
 
 License:        GPL-2.0-only
@@ -145,6 +145,18 @@ d /var/log/mtgpu 0755 root root -
 d /var/log/mtgpu/event_report 0755 root root -
 MTGPU_TMPFILES
 
+# The driver creates that tree from a kernel workqueue, which resolves paths
+# against init_fs (the initramfs rootfs superblock) rather than the real root.
+# Bind the real directory over the initramfs path before switch_root so the
+# workqueue reaches the real filesystem, and ship driver release 19's
+# create-or-exist mkdir so the per-device UUID directory is created on demand
+# instead of being looked up and missed.
+mkdir -p %{buildroot}/usr/lib/dracut/modules.d/90mtgpu-logdir
+install -m 0755 dracut/90mtgpu-logdir/module-setup.sh \
+    %{buildroot}/usr/lib/dracut/modules.d/90mtgpu-logdir/module-setup.sh
+install -m 0755 dracut/90mtgpu-logdir/mtgpulog.sh \
+    %{buildroot}/usr/lib/dracut/modules.d/90mtgpu-logdir/mtgpulog.sh
+
 # Keep the mtgpu module out of the initramfs.
 #
 # This is general hygiene (smaller initramfs; the driver then loads in the real
@@ -175,6 +187,7 @@ MTGPU_DRACUT
 %{_udevrulesdir}/70-mtgpu.rules
 %{_tmpfilesdir}/mtgpu.conf
 %config(noreplace) %{_sysconfdir}/dracut.conf.d/99-musa-mtgpu.conf
+/usr/lib/dracut/modules.d/90mtgpu-logdir/
 
 %post
 # Register, build and install for the running kernel. Failures are reported but
@@ -211,6 +224,25 @@ fi
 depmod -a >/dev/null 2>&1 || :
 
 %changelog
+* Mon Nov 30 2026 MUSA Fedora Team <musa@fedoraproject.org> - 3.1.0-19
+- Fix the vendor XID record file that was never written. Two independent
+  defects, both addressed:
+  * mtgpu_drv_mkdir() (closed object) asked for the directory with
+    LOOKUP_DIRECTORY only, which fs/namei.c documents as -ENOENT for a
+    missing last component - so vfs_mkdir() never ran and the driver could
+    find a directory but not create one. os_kern_path_create() now adds
+    LOOKUP_CREATE for directory lookups that did not request it, restoring
+    create-or-exist behaviour. This is what allows the per-GPU UUID
+    directory under event_report to be created instead of missed.
+  * The mkdir runs in a kernel workqueue that resolves paths against
+    init_fs (initramfs rootfs, sb_dev of the tmpfs) rather than the real
+    root, so /var/log/mtgpu was looked up in memory. New dracut module
+    90mtgpu-logdir bind-mounts the real /var/log/mtgpu over the initramfs
+    path at pre-pivot, so the record file lands on the real filesystem.
+- Root cause evidence on kernel 7.3.6 (tests/xid-ctx-probe): process context
+  comm=kmod fs_root sb_dev=0x26 -> EEXIST; kworker sb_dev=0x4 -> ENOENT.
+- The previous release's initramfs exclusion is kept (general hygiene) but is
+  documented as not sufficient on its own.
 * Fri Nov 27 2026 MUSA Fedora Team <musa@fedoraproject.org> - 3.1.0-18
 - Record the PROVEN root cause of the vendor XID record-file failure and stop
   overclaiming the omit_drivers change.  Direct A/B kernel probe

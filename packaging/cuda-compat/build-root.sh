@@ -39,12 +39,15 @@ install -m 0644 "$HERE"/include/*.h "$OUT/include/"
 # MUSA entry points rather than a reimplementation.
 cc_flags=(-O2 -fPIC)
 build_shim() {
-    local src="$1" soname="$2" link="$3"
-    "${CC:-gcc}" "${cc_flags[@]}" -shared -o "$OUT/lib64/$soname" "$src" \
+    local src="$1" soname="$2" link="$3" extra="${4:-}"
+    # shellcheck disable=SC2086 # extra holds a single override source path
+    "${CC:-gcc}" "${cc_flags[@]}" -shared -o "$OUT/lib64/$soname" "$src" $extra \
         -L"$MUSA_RT/lib" $link -Wl,-soname,"$soname" -Wl,--no-undefined
 }
-build_shim "$HERE/src/cudart_jumps.S" "libcudart.so.11.0" "-lmusart"
-build_shim "$HERE/src/cuda_jumps.S"   "libcuda.so.1"     "-lmusa"
+build_shim "$HERE/src/cudart_jumps.S" "libcudart.so.11.0" "-lmusart" \
+    "$HERE/src/cudart_overrides.c"
+build_shim "$HERE/src/cuda_jumps.S"   "libcuda.so.1"     "-lmusa" \
+    "$HERE/src/cuda_overrides.c"
 ln -sf libcudart.so.11.0 "$OUT/lib64/libcudart.so.11"
 ln -sf libcudart.so.11.0 "$OUT/lib64/libcudart.so"
 ln -sf libcuda.so.1 "$OUT/lib64/libcuda.so"

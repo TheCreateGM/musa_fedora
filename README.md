@@ -1,9 +1,14 @@
 # MUSA on Fedora — MTT S30
 
 MUSA driver/runtime packaging and test sources for the **Moore Threads MTT S30**
-(`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.4-300.fc45.x86_64`.
-The latest read-only baseline (2026-11-27 session 5), including current device
-binding, COPR status, and the Ollama CUDA-13 discovery failure, is in
+(`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.6-300.fc45.x86_64`.
+The latest read-only baseline (2026-11-30, first boot with `mtgpu-dkms`
+3.1.0-20) is
+[hardware validation 2026-11-30](docs/hardware-validation-2026-11-30.md);
+its harness root causes are in
+[root-cause-verify-harness-2026-11-30](docs/root-cause-verify-harness-2026-11-30.md).
+An earlier baseline covering device binding, COPR status and the Ollama
+CUDA-13 discovery failure is in
 [live-baseline-2026-11-27-session5](docs/live-baseline-2026-11-27-session5.md).
 It distinguishes current observations from prior successful hardware results.
 Since **2026-11-24** the host runs with **compute mode enabled**: the boot-time
@@ -19,6 +24,43 @@ default (`scripts/compute-mode.sh disable`). See the
 For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
+
+### Updates — 2026-11-30 (session: 3.1.0-20 post-reboot evidence + harness root causes)
+
+- **`mtgpu-dkms 3.1.0-20` is proven on the first boot that carried it**
+  (boot 04:46 UTC): the journal shows `MTGPU Driver Version: b0e8209-dirty`
+  and the new `mtgpu: captured real root for workqueue path resolution
+  (sb_dev=0x26)` at 04:46:10, and the on-disk
+  `/var/log/mtgpu/event_report/<uuid>/xid_records` was written at **04:46:13**
+  (32 bytes, `XID` header + device UUID). The four `-ENOENT` lines the driver
+  logged at every boot before (`Failed to create directory …, ret = -2`,
+  `xid_record file create fd failed`) are absent from this boot's 1385-line
+  kernel log. Record:
+  [hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md).
+- **The gate that reported this boot as 17/1/1 was wrong twice, and both
+  defects are fixed.** (1) `producer | grep -q` under `set -o pipefail`
+  returns **141 on a match** — `grep -q` closes the pipe, the producer dies of
+  SIGPIPE — so the `captured real root` check warned exactly when the fix was
+  present, and, worse, the `modprobe -c` blacklist and `Invalid cmd_type`
+  scans **failed open** (2.2 MB and 125 KB producers, both over the 64 KiB
+  pipe buffer; proven with an A/B run). (2) the `graphical.target` poll waits
+  on a target that cannot activate until this very service's
+  `WantedBy=multi-user.target` job finishes — a self-block that made the check
+  fail on 11-24, 11-26 and 11-30 regardless of the desktop, which the
+  11-25 record mistook for a startup race. Fixed with capture-then-match
+  (the idiom `test-vaapi.sh` already used), a single file-backed kernel-log
+  read with an empty-read guard, and job self-exclusion in `list-jobs`.
+  Root cause and proofs:
+  [root-cause-verify-harness-2026-11-30](docs/root-cause-verify-harness-2026-11-30.md).
+- **Re-verification after the fixes:** live gate replay **18/0/0** (6b now
+  `[ OK ] driver captured the real root at module init`), the same replay
+  against a stubbed boot state **18/0/0** (self-exclusion branch),`verify-musa.sh
+  --skip-memcpy` **15/0/2**, `tests/cuda-compat/run.sh` **17/0/0** (its ABI
+  gate now reads the relocation table once per library instead of once per
+  symbol), and `verify-copr-chroots.sh` **24/24** — `mtgpu-dkms` 3.1.0-20 and
+  the full 8-package set at the expected versions in all 5 chroots of both
+  projects. One clean *systemd* run of the corrected gate is still owed at
+  the next boot; the one-shot unit is re-armed for it.
 
 ### Updates — 2026-11-27 (session 4: musify-text + CMake discovery)
 

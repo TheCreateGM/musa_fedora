@@ -78,15 +78,78 @@ failed`, `event_report` tree and `xid_records` file state).
   API smoke, and the packaged `mcc` 5.2.0 mp_10 vector-add all executed on
   the physical S30 (`.logs/container-install-2026-11-30.log`).
 
-## Phase 2 — controlled reboot test (PENDING, appended below after the boot)
+## Phase 2 — controlled reboot (boot 2026-11-30 04:46:03 UTC, `0d86c2ff-0c32-428a-86dd-a8f1c6485552`)
 
 The module cannot be replaced in memory: the project does not rmmod or
 unbind/rebind the S30 (the vendor core oopses on reload,
 [root-cause-rebind](root-cause-rebind-2026-11-16.md)). The one-shot
-`musa-boot-verify.service` runs the full gate at the next boot; its result
-is appended below.
+`musa-boot-verify.service` ran the full gate at this boot; machine record:
+`/var/log/musa-fedora/compute-mode-boot-20261130T044617Z.log`.
+
+### The `mt-root-path` fix works on real hardware
+
+Kernel log, first seconds of the boot (event B below is 3 s after A):
+
+```
+04:46:10  MTGPU Driver Version: b0e8209-dirty release build for Desktop
+04:46:10  mtgpu: captured real root for workqueue path resolution (sb_dev=0x26)
+04:46:10  mtgpu 0000:01:00.0: Matched GPU device id is: 0x0102
+```
+
+* **(A)** the line added by `src/common/mt-root-path.c` is printed at module
+  init, and `sb_dev=0x26` is the **real btrfs root** (the device the
+  process-context probes identified), not the initramfs `rootfs` (`sb_dev=0x4`)
+  the vendor kworker used to resolve against. An initramfs-era capture would
+  have been refused by that check.
+* **(B)** `/var/log/mtgpu/event_report/0b336cab-1977-ccbe-4e9a-a18ef71961cc/
+  xid_records` was written **during this boot**: `Modify`/`Change` =
+  `2026-11-30 04:46:13`, 32 bytes, header `XID\0` + record count 1 + the
+  device UUID. Before the fix the record file was *never opened for writing*.
+* The four failure lines that appeared **every** boot before
+  (`Failed to create directory: /var/log/mtgpu[, /event_report[, <uuid>]],
+  ret = -2` and `xid_record file create fd failed`) are **absent** from the
+  1385-line kernel log of this boot.
+* No `mtgpu` BUG/Oops/NULL-dereference this boot; `mtgpu` autoloaded and
+  bound `0000:01:00.0`, `/dev/mtgpu.0` + `renderD129` present, desktop
+  unaffected (GDM at 04:46:18, session at 04:46:20), `musaInfo` detects the
+  S30.
+
+*(Evidence note: this btrfs reports near-identical `Birth` times for the
+record file and its directory, so btime is not used above; mtime/ctime plus
+the absence of the `-ENOENT` journal lines are the load-bearing facts.)*
+
+### The gate reported 17/1/1 — both misses were harness defects
+
+The run ended `passed: 17 failed: 1 warnings: 1` with `[FAIL]
+graphical.target is not active within 90s` and `[WARN] no 'captured real
+root' line this boot`. Neither reflects the machine: the journal line above
+was already 97 s old when the check ran, and `graphical.target` could not
+activate until the service's own `WantedBy=multi-user.target` job finished
+(which it did, 4 s after the timeout). Root causes, proofs and fixes:
+[root-cause-verify-harness-2026-11-30](root-cause-verify-harness-2026-11-30.md)
+— (1) `producer | grep -q` under `set -o pipefail` returns 141 on a *match*,
+inverting the check (and, for `modprobe -c`/`journalctl`, failing *open* on
+the blacklist and `Invalid cmd_type` scans); (2) the `graphical.target` wait
+deadlocks against the job running it, so that check never passed in any
+systemd run (11-24, 11-26, 11-30).
+
+### Re-verification after the harness fixes (same session, this boot)
+
+| gate | result |
+|---|---|
+| `compute-mode-boot-verify.sh` live replay | **18 passed, 0 failed, 0 warnings** — 6b now `[ OK ] driver captured the real root at module init` |
+| …and again against a stubbed boot state (gdm up, `graphical.target` down, our job in `list-jobs`) | **18 passed, 0 failed, 0 warnings** (self-exclusion branch) |
+| `scripts/verify-musa.sh --skip-memcpy` | **15 passed, 0 failed, 2 skipped** (unchanged baseline) |
+| `tests/cuda-compat/run.sh` | **17 passed, 0 failed, 0 skipped** |
+| `scripts/verify-copr-chroots.sh` | **24 passed, 0 failed** (8 package versions × 5 chroots × both projects; `.logs/copr-chroots-2026-11-30-session3.log`) |
+| isolated container install of the -20 set (Phase 1b) | 13 passed, 0 failed |
+
+No package, kernel, firmware, module or display configuration was changed by
+the harness fix — three read-only scripts only.
 
 ## Post-reboot evidence
 
-(To be filled in with actual boot results; see
-`/var/log/musa-fedora/compute-mode-boot-latest.log` for the machine record.)
+(One clean *systemd* run of the corrected gate is still outstanding: the
+one-shot unit is re-armed and its next result is appended here. The
+hardware-level part of Phase 2 — driver init, real-root capture, on-disk XID
+record — is already evidenced above from this boot's journal and filesystem.)

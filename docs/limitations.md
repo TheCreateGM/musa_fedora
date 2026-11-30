@@ -2,28 +2,32 @@
 
 This page states what has actually been exercised on the MTT S30 under this
 project and what has not. The latest live evidence is
-[hardware validation 2026-11-26](hardware-validation-2026-11-26.md) — an
+[hardware validation 2026-11-30](hardware-validation-2026-11-30.md) — the
+first boot with `mtgpu-dkms` 3.1.0-20, which proved the in-driver real-root
+capture and the on-disk XID record, followed by a harness re-run of
+**18/0/0**, the suite **15/0/2**, `tests/cuda-compat` **17/0/0** and COPR
+**24/24** — following
+[hardware validation 2026-11-26](hardware-validation-2026-11-26.md), an
 independent cold boot that reproduced 13/0/2, PERF PASS, VA-API 14/0/0, env
-PASS, and COPR 20/20 with zero mtgpu kernel faults — following
-[hardware validation 2026-11-25](hardware-validation-2026-11-25.md); measured
-figures are in [performance tuning](performance-tuning.md).
+PASS, and COPR 20/20 with zero mtgpu kernel faults; measured figures are in
+[performance tuning](performance-tuning.md).
 
 ## Current live state
 
-Fedora Linux 45, kernel `7.3.4-300.fc45.x86_64`, Intel UHD 770 driving the
+Fedora Linux 45, kernel `7.3.6-300.fc45.x86_64`, Intel UHD 770 driving the
 desktop (`i915`). The S30 is bound to the out-of-tree `mtgpu` 3.1.0 driver on a
 normal boot through udev, with compute mode enabled. Installed stack:
 
 | Package | Version |
 |---|---|
-| `mtgpu-dkms` | 3.1.0-16 (objtool fallback, [record](objtool-fallback-2026-11-25.md)) |
+| `mtgpu-dkms` | 3.1.0-20 (`mt-root-path` real-root capture, [record](hardware-validation-2026-11-30.md)) |
 | `mtgpu-firmware` | 3.1.0-5 |
 | `musa-runtime` | 1.5.4-8 |
 | `musa-runtime-va` | 1.5.4-8 |
 | `musa-sdk` | 5.2.0-7 |
 | `musa-toolkit` | 3.1.0-6 (README payload refresh) |
-| `musa-cuda-compat` | 1.0.0-1 |
-| `mvgal` | 0.7.48-1 |
+| `musa-cuda-compat` | 1.0.0-3 |
+| `mvgal` | 0.7.50-1 |
 
 `scripts/verify-musa.sh --skip-memcpy` reports **15 passed, 0 failed, 2
 skipped**. The skips are the vendor `muMemcpyTest` (it needs more host RAM than
@@ -46,6 +50,22 @@ SONAME-hygiene and VA-driver-path guards were added.
   bitstream (14/0/0 in `scripts/hardware/test-vaapi.sh`).
 - Host-backed allocation after the 3.1.0-15 heap-page fix: no `warn_alloc`,
   p50 allocation latency 0.064 ms at 32 MiB.
+- **Vendor on-disk XID / fault record file** (`/var/log/mtgpu/event_report/
+  <uuid>/xid_records`) **is written**, since `mtgpu-dkms` 3.1.0-20. The
+  original defect was in the vendor driver: its event-report mkdir/open runs
+  from a kernel workqueue (`drv_mkdir_work_func`) that resolves absolute
+  paths against `init_fs` (the initramfs `rootfs`, `sb_dev=0x4`) instead of
+  the real btrfs root (`sb_dev=0x26`), while `mtgpu_drv_mkdir` is
+  find-or-fail (`LOOKUP_DIRECTORY` only, no `LOOKUP_CREATE`), so every boot
+  logged `-ENOENT` and never opened the file. The 3.1.0-20 package adds
+  `src/common/mt-root-path.c`: module init captures the real root (refusing a
+  tmpfs/nullfs/rootfs superblock) so the closed core's file operations land
+  on the real filesystem. Proven on the 2026-11-30 04:46 boot — journal
+  `mtgpu: captured real root for workqueue path resolution (sb_dev=0x26)` at
+  04:46:10, record file written at 04:46:13, and the four `-ENOENT` lines
+  absent. History and mechanism:
+  [root-cause-mtgpu-xid-initramfs-2026-11-27](root-cause-mtgpu-xid-initramfs-2026-11-27.md),
+  [hardware validation 2026-11-30](hardware-validation-2026-11-30.md).
 
 ## Not verified or not supported
 
@@ -72,21 +92,6 @@ SONAME-hygiene and VA-driver-path guards were added.
 - **Moore Threads OpenCL** is unavailable: no MT ICD is installed, and the
   archived 2.1.1 ICD caused a kernel Oops in `PVRSRVRGXFlushComputeDataKM`.
   Do not install or retry it.
-- **Vendor on-disk XID / fault record file** (`/var/log/mtgpu/event_report/
-  <uuid>/xid_records`) is **not written** — a proven **vendor driver
-  limitation**, not a GPU defect. The driver performs its event-report
-  directory creation from a kernel workqueue (`drv_mkdir_work_func`) that
-  resolves paths against `init_fs` (the initramfs `rootfs` superblock,
-  `sb_dev=0x4`) rather than the real btrfs root (`sb_dev=0x26`), and its
-  `mtgpu_drv_mkdir` is find-or-fail (`start_creating_path` with only
-  `LOOKUP_DIRECTORY`, no `LOOKUP_CREATE`), so it cannot create the missing
-  tree and logs `-ENOENT` at every boot. GPU faults/XIDs are still reported to
-  `dmesg`/`journalctl`; only the vendor's on-disk convenience record is
-  absent. Fixing persistent on-disk records requires a vendor driver change
-  (run the mkdir/open in process context against the real root, or pass
-  `LOOKUP_CREATE` + `vfs_mkdir`). Proven by direct A/B kernel probe; full
-  analysis and reproducible diagnostics:
-  [root-cause-mtgpu-xid-initramfs-2026-11-27](root-cause-mtgpu-xid-initramfs-2026-11-27.md).
 - **Display output / rendering / OpenGL** through the S30 is not used or
   claimed. The desktop stays on `i915`. `musa-runtime-display` exists as an
   explicit opt-in but the vendor Mesa driver crashes GNOME Shell on this host;
@@ -104,8 +109,9 @@ not ABI-compatible with the 3.1.0 driver and must not be substituted for 1.5.4.
 
 ## Driver build boundary
 
-`mtgpu-dkms` 3.1.0-16 (and -15) build on Fedora 43, 44, 45, ELN and Rawhide
-x86_64 and carry the S30 PCI alias. Since 3.1.0-16, a kernel-devel tree
+`mtgpu-dkms` 3.1.0-20 (and -16/-15) build on Fedora 43, 44, 45, ELN and
+Rawhide x86_64 and carry the S30 PCI alias; -20 additionally ships
+`src/common/mt-root-path.c`. Since 3.1.0-16, a kernel-devel tree
 whose prebuilt objtool cannot start does not silently lose ORC metadata: the
 build compiles a working objtool from the kernel sources instead
 ([objtool-fallback-2026-11-25](objtool-fallback-2026-11-25.md)). The vendor
@@ -140,13 +146,18 @@ PCI function and created a character device; its default ioctl returned
 | VA-API initialisation and H.264 encode | Verified; hardware decode exercised and failed (2026-11-26) |
 | MUSA-native MUVID hardware decode | Unavailable; the shipped runtime rejects the H.264 codec id, and the upstream library that supports it needs a newer S30 kernel driver |
 | Host-backed allocation after 3.1.0-15 | Verified; zero `warn_alloc` |
+| Vendor on-disk XID record file | Verified since 3.1.0-20 (real-root capture); was ENOENT-blocked before |
 | Moore Threads OpenCL | Unavailable; archived ICD caused a kernel Oops |
 | OpenGL, display output, `torch_musa`, other frameworks | Not tested or claimed |
 | Vendor-qualified Fedora 45 + S30 stack | Not established |
 
 ## Remaining work
 
-Broader MUSA coverage (OpenGL, `torch_musa`, other frameworks), working
+One clean *systemd* run of the corrected boot-verify gate (2026-11-30 found
+and fixed the two harness defects behind its historic 17/1/1 report —
+[root-cause-verify-harness](root-cause-verify-harness-2026-11-30.md)); the
+one-shot unit is re-armed for the next boot. Broader MUSA coverage (OpenGL,
+`torch_musa`, other frameworks), working
 hardware video decode (blocked on the vendor driver/library defects analysed
 in [root-cause-video-decode-2026-11-26](root-cause-video-decode-2026-11-26.md)),
 Moore Threads OpenCL (needs a driver-compatible ICD, not the archived one), and

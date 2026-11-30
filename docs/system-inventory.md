@@ -1,28 +1,31 @@
 # Live host inventory and verification record
 
-Latest live recheck: 2026-11-20. Fedora is not a vendor-qualified S30 OS.
-The complete current record is
-[here](current-state-2026-11-20.md). The 2026-11-17 loaded-driver report below
-is retained as historical hardware-test evidence only.
+Latest live recheck: 2026-11-30 (session 3). Fedora is not a vendor-qualified
+S30 OS. The current hardware, software, and safety inventory is in
+[live-host-audit-2026-11-30-session3](live-host-audit-2026-11-30-session3.md).
+This supersedes the live-state claims below; dated hardware-test reports remain
+historical evidence only.
 
-## Latest live state — 2026-11-20
+## Latest live state — 2026-11-30 (session 3)
 
 | Item | Observed |
 |---|---|
-| Running kernel | `7.3.4-300.fc45.x86_64` |
-| Active command line | `intel_iommu=on iommu=pt`; no `ibt=off` or `noibt` override |
-| Accelerator | Moore Threads MTT S30, PCI `1ed5:0102`, BDF `0000:01:00.0`; audio function `1ed5:01ff` |
-| S30 PCI binding | Unbound; no PCI `driver` symlink |
-| Driver/module | DKMS 3.1.0 installed for this kernel; `mtgpu` not loaded; `/etc/modprobe.d/blacklist-mtgpu.conf` intentionally blocks automatic loading after prior GNOME/KMS crashes |
-| IOMMU | Enabled by kernel command line; device groups were not re-enumerated in this snapshot |
-| MTT device nodes | `/dev/mtgpu.0` absent; no DRM render node is associated with the S30 (`renderD129` is virtual MVGAL) |
+| Running kernel | `7.3.6-300.fc45.x86_64` |
+| Active command line | `intel_iommu=on iommu=pt`; no `ibt=off` override |
+| Accelerator | MTT S30 PCI `1ed5:0102` at `0000:01:00.0`; audio function `1ed5:01ff` |
+| S30 PCI binding | Bound to loaded `mtgpu`; active MUSA device is present |
 | Active display | Intel UHD Graphics 770 (`i915`) |
-| Firmware/userspace | Firmware and MUSA runtime/SDK RPMs installed; no runtime API was called |
-| GPU tests | Not run; read-only hardware checker and gated GPU test both report NOT RUN/BLOCKED |
-| Security | Secure Boot disabled; kernel IBT enabled |
+| Driver/runtime | mtgpu DKMS 3.1.0-20; MUSA runtime 1.5.4-8; SDK/compiler 5.2.0-7 (`mp_10`) |
+| Firmware | MUSA firmware payloads are present under `/usr/lib/firmware/mthreads/` |
+| Current-boot health evidence | 6 GPU memory page-fault XIDs, 6 firmware `GPU_CDM` faults, 27 zero-freed-page purge messages, and 2 global OOM kills; trigger/root cause is not established |
+| GPU tests in this audit | **Not run** because of the current MMU/page-fault and OOM signals |
+| Security | Secure Boot disabled; `intel_iommu=on iommu=pt` |
+| Config/DKMS observations | Local dracut config differs from its RPM payload; stale broken `mvgal/0.7.48` registration remains; no cleanup attempted |
+| VM-first test capability | QEMU/KVM and rootless Podman are installed, but no VM/image is available in the checked locations; no VM install test was run |
 
-No package, boot, module, blacklist, firmware, or display configuration was
-changed. The prior 2026-11-17 table follows as a dated historical state.
+Full evidence and cautions are in
+[live-host-audit-2026-11-30-session3](live-host-audit-2026-11-30-session3.md).
+No host system configuration was changed.
 
 ## Historical live state — 2026-11-17 (superseded)
 

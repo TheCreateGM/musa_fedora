@@ -1,12 +1,23 @@
 # MUSA on Fedora — MTT S30
 
+> **Live safety note (2026-11-30 audit):** the bound S30 generated multiple
+> GPU firmware MMU page-fault/XID reports and repeated zero-freed-page memory
+> purges in the current boot; two host OOM kills also occurred. The initiating
+> workload/root cause is not established. No GPU tests were run in the latest
+> audit; prior successful runs are dated evidence, not a current stability
+> guarantee. Do not run more GPU workloads or unbind/reload the driver until
+> the fault is diagnosed. See
+> [the live audit](docs/live-host-audit-2026-11-30-session3.md).
+
 MUSA driver/runtime packaging and test sources for the **Moore Threads MTT S30**
 (`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.6-300.fc45.x86_64`.
-The latest read-only baseline (2026-11-30, first boot with `mtgpu-dkms`
-3.1.0-20) is
+The latest recorded successful hardware validation (2026-11-30, first boot
+with `mtgpu-dkms` 3.1.0-20) is
 [hardware validation 2026-11-30](docs/hardware-validation-2026-11-30.md);
 its harness root causes are in
 [root-cause-verify-harness-2026-11-30](docs/root-cause-verify-harness-2026-11-30.md).
+The newer [session 3 live audit](docs/live-host-audit-2026-11-30-session3.md)
+records current GPU MMU faults and OOM events and intentionally ran no GPU tests.
 An earlier baseline covering device binding, COPR status and the Ollama
 CUDA-13 discovery failure is in
 [live-baseline-2026-11-27-session5](docs/live-baseline-2026-11-27-session5.md).

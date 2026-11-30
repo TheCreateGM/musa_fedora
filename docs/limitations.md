@@ -14,9 +14,15 @@ PASS, and COPR 20/20 with zero mtgpu kernel faults; measured figures are in
 
 ## Current live state
 
+Latest read-only host audit: [2026-11-30 session 3](live-host-audit-2026-11-30-session3.md).
 Fedora Linux 45, kernel `7.3.6-300.fc45.x86_64`, Intel UHD 770 driving the
-desktop (`i915`). The S30 is bound to the out-of-tree `mtgpu` 3.1.0 driver on a
-normal boot through udev, with compute mode enabled. Installed stack:
+desktop (`i915`). The S30 is bound to the out-of-tree `mtgpu` 3.1.0 driver,
+but this boot's journal records GPU MMU page-fault XIDs, firmware `GPU_CDM`
+faults, repeated zero-freed-page GPU purges, and two global OOM kills. Their
+trigger/root cause is not yet established. Therefore the successful tests
+below are dated historical evidence; this audit ran no GPU tests and does not
+establish current stability. Do not unbind/reload or run more device workloads
+until the fault source and safe recovery path are understood. Installed stack:
 
 | Package | Version |
 |---|---|
@@ -153,16 +159,25 @@ PCI function and created a character device; its default ioctl returned
 
 ## Remaining work
 
-One clean *systemd* run of the corrected boot-verify gate (2026-11-30 found
-and fixed the two harness defects behind its historic 17/1/1 report —
-[root-cause-verify-harness](root-cause-verify-harness-2026-11-30.md)); the
-one-shot unit is re-armed for the next boot. Broader MUSA coverage (OpenGL,
-`torch_musa`, other frameworks), working
-hardware video decode (blocked on the vendor driver/library defects analysed
-in [root-cause-video-decode-2026-11-26](root-cause-video-decode-2026-11-26.md)),
-Moore Threads OpenCL (needs a driver-compatible ICD, not the archived one), and
-vendor qualification. Basic device bring-up, compute, compiler, VA encode and
-the host-memory fix are done. S30 performance evidence and tuning are in
+**Immediate safety investigation:** correlate the current-boot S30 page-fault
+XIDs and firmware `GPU_CDM` failures with the initiating work/process and
+vendor fault diagnostics; investigate the zero-freed-page purge and OOM
+history without unbinding, reloading, blacklisting, or hiding the device.
+Refresh memory and kernel-log evidence after a clean boot. The 2026-11-30
+session 3 audit withheld all GPU workload tests because these errors are
+current.
+
+A clean VM-first package installation test is also not available yet: QEMU/KVM
+and rootless Podman exist, but no VM/guest image was found and libvirt tooling
+is incomplete. The 2026-11-30 session 2 systemd boot-check result remains
+historical; the service is currently `not-found` in the inspected system.
+After a safe recovery and isolation plan, outstanding feature work includes
+OpenGL, `torch_musa`/other frameworks, the driver/library defects blocking
+hardware video decode (see
+[root-cause-video-decode-2026-11-26](root-cause-video-decode-2026-11-26.md)),
+a driver-compatible Moore Threads OpenCL ICD, and vendor qualification.
+Previously measured compute, compiler, VA encode, inference and S30 tuning
+remain historical evidence only; see
 [performance-tuning.md](performance-tuning.md).
 
 ## Safety

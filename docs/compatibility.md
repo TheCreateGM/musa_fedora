@@ -1,8 +1,12 @@
 # Moore Threads compatibility assessment
 
 The latest live host evidence is in the
-[current state](current-state-2026-11-20.md). Vendor-support research below was
-reviewed on 2026-11-12.
+[2026-11-30 session 3 audit](live-host-audit-2026-11-30-session3.md). The S30
+is bound, but the current boot contains GPU MMU page-fault/XID reports,
+firmware command faults and OOM events; the audit therefore ran no GPU tests.
+Older hardware validation results below remain historical evidence, not a
+current health guarantee. Vendor-support research below was reviewed on
+2026-11-12.
 
 ## Historical host status — 2026-11-17 (superseded)
 

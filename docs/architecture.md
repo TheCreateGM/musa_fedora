@@ -3,11 +3,13 @@
 The active `src/`, `inc/`, and `Makefile` tree identifies as the S30 driver
 package version 3.1.0. The separate `driver-mtgpu-5.2.0/` tree is research
 and build work for the MUSA 5.2.0 server driver; it is not the source used by
-the current isolated S30 build. The authoritative current host snapshot is
-the [2026-11-20 live status](current-state-2026-11-20.md): kernel 7.3.4,
-`mtgpu` blacklisted and not loaded, S30 unbound, Intel `i915` driving the
-desktop, and no S30 device/render nodes. The 2026-11-17 live-driver and
-hardware-test report is historical. The earlier
+the current isolated S30 build. The latest host inventory is the
+[2026-11-30 session 3 audit](live-host-audit-2026-11-30-session3.md): Fedora
+45, kernel 7.3.6, S30 bound to `mtgpu`, Intel `i915` driving the desktop.
+That boot recorded GPU firmware MMU page-fault/XID reports, zero-freed-page
+purges, and host OOM kills. The trigger is not established and no GPU workload
+was run in the audit. Earlier successful hardware tests remain dated evidence,
+not current stability proof. The earlier
 [2026-11-13 live recheck](live-host-recheck-2026-11-13.md) (unbound S30,
 `initstate=coming`, no device nodes) is also historical.
 
@@ -36,22 +38,19 @@ module output under `musa-data`; it does not install or load a module:
 
 The latest isolated 3.1.0 build was produced for kernel 7.3.3 in a fresh
 directory under `musa-data/research/builds`. It has matching vermagic and an
-S30 alias but carries 5,502 compiler/objtool warning lines. A DKMS 3.1.0
-module exists for the current kernel, but it is not loaded. The S30 is unbound
-because `/etc/modprobe.d/blacklist-mtgpu.conf` protects the desktop after prior
-DRM/KMS crashes. The 2026-11-17 hardware tests were performed while a driver
-was live; they do not establish current initialization or GPU execution. Do
-not remove the blacklist or load, unbind, or rebind the driver without a
-reviewed rollback plan.
-See
-[driver-porting.md](driver-porting.md) for results and safety gates.
+S30 alias but carries 5,502 compiler/objtool warning lines. The installed DKMS
+3.1.0-20 module is loaded and the S30 is bound on the current host. Because
+this boot has reported GPU firmware page faults and host OOM events, the older
+successful hardware tests do not establish current stability. Do not remove
+or add a blacklist, or load, unload, unbind, rebind, or replace the driver as a
+symptom workaround. See [the live audit](live-host-audit-2026-11-30-session3.md)
+and [driver-porting.md](driver-porting.md) for evidence and safety gates.
 
-The five Fedora RPM specs (`mtgpu-dkms`, `mtgpu-firmware`, `musa-runtime`,
-`musa-sdk`, `musa-toolkit`) describe the package set; all five are installed
-on the host. Their presence does not load the blacklisted module or establish
-a working GPU stack. Do not replace the module or unbind/rebind the device.
-The two quarantine scripts are recovery tools for known unvalidated artifacts;
-they do not install MUSA support.
+The Fedora RPM specs describe the driver, firmware, runtime, SDK, toolkit and
+CUDA source-compatibility package set; they are installed on the host. Their
+presence is not a substitute for runtime health evidence. The two quarantine
+scripts are recovery tools for known unvalidated artifacts; they do not
+install MUSA support.
 
 ## Research archive
 
@@ -79,13 +78,13 @@ it is unreviewed and does not build into a usable module.
 
 ## Implementation boundary
 
-A hardware-verified path now exists for device discovery, the vendor copy
-test, the host MUSA runtime API, eight `mp_10` compute operations, one
-vector-add, and a headless Vulkan device/buffer/memory probe
-(`scripts/verify-musa.sh`: 13 passed, 0 failed, 1 OpenCL skip) before a later
-archived OpenCL ICD compute probe caused an `mtgpu` kernel Oops. The Moore
-Threads OpenCL ICD is absent from the default loader, and the archived probe
-must not be rerun. Display rendering, OpenGL, video, `torch_musa`,
-and general frameworks still need separate validation. Fedora is not a
-vendor-qualified S30 OS. Installation over the live module and unbind/rebind
-remain unapproved until those layers have been examined for safety.
+Dated hardware records report successful S30 device discovery, MUSA runtime
+API, `mp_10` compute/vector-add, Vulkan buffer/memory, VA-API encode and LLM
+inference. The latest live audit records GPU firmware MMU faults, XID reports,
+zero-freed-page purges and OOM kills; it deliberately ran no GPU workload and
+does not establish current stability. Moore Threads OpenCL is absent from the
+default loader; do not retry the archived ICD that previously caused an
+`mtgpu` kernel Oops. Display rendering, OpenGL, video decode, `torch_musa` and
+general frameworks remain unverified or unsupported. Fedora is not a
+vendor-qualified S30 OS. Do not use unbind/rebind, driver replacement or
+blacklisting to conceal faults.

@@ -42,6 +42,7 @@
 #include "mtgpu_drv.h"
 #include "mtgpu_drm_drv.h"
 #include "mtgpu_board_cfg.h"
+#include "common/mt-root-path.h"
 #include "mtgpu_snd.h"
 #ifdef SUPPORT_ION
 #include "ion/ion.h"
@@ -635,6 +636,14 @@ static int __init mtgpu_driver_init(void)
 		return 0;
 	}
 
+	/*
+	 * Capture the real root here, in the loading process' context, so the
+	 * workqueue file operations in the vendor core do not resolve against
+	 * init_fs (the initramfs). Non-fatal: on failure the driver keeps the
+	 * original path resolution.
+	 */
+	mt_root_path_init();
+
 	/* mtgpu debugfs */
 	mtgpu_dentry = debugfs_create_dir("mtgpu", NULL);
 
@@ -755,6 +764,7 @@ static void __exit mtgpu_driver_exit(void)
 	debugfs_remove_recursive(mtgpu_dentry);
 
 	os_destroy_ratelimit_state_all();
+	mt_root_path_fini();
 }
 
 module_init(mtgpu_driver_init);

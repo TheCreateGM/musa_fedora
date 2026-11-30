@@ -119,7 +119,7 @@ boots** (same in boots 0/-1/-2), so the tree is fully predictable.
   `pkexec insmod ./<name>.ko`, read `dmesg | grep XIDSEM|XIDCTX`, unload with
   `pkexec rmmod`.  They only perform lookups / throw-away `/var/tmp` scratch.
 
-## Fix that would actually work (implemented 2026-11-30 in 3.1.0-19)
+## Fix that would actually work (implemented 2026-11-30 in 3.1.0-19/3.1.0-20)
 
 Making the kworker resolve against the real root is the only way to get
 persistent on-disk records. Three options were identified; two are now
@@ -137,16 +137,38 @@ reversible), and the combination below was verified on the live S30:
    `event_report/` be created instead of missed, without hardcoding the GPU
    UUID in packaging.
 2. **Bind the real `/var/log/mtgpu` into the initramfs `rootfs`
-   (implemented).**  New dracut module `90mtgpu-logdir` (shipped by
-   `mtgpu-dkms`) installs a `pre-pivot` hook that bind-mounts
-   `$NEWROOT/var/log/mtgpu` over `/var/log/mtgpu` in the initramfs rootfs
-   before `switch_root`.  `init_fs` keeps that subtree reachable for kernel
-   threads, so the workqueue's absolute-path lookups now land on the real
-   filesystem.  The hook is best-effort (`exit 0` on every failure) and falls
-   back to creating the tree in the initramfs if the real directory cannot be
-   reached, so it can never block a boot.
-3. Kernel: have `switch-root` update `init_fs.root` (not done upstream; not
-   changed here).
+   (implemented in 3.1.0-19, proven INSUFFICIENT on the live host).**  Dracut
+   module `90mtgpu-logdir` (shipped by `mtgpu-dkms`) installs a `pre-pivot`
+   hook that bind-mounts `$NEWROOT/var/log/mtgpu` over `/var/log/mtgpu` in
+   the initramfs rootfs before `switch_root`.  On the 2026-11-30 01:47 UTC
+   boot of the validation host the hook was present in the initramfs
+   (`var/lib/dracut/hooks/pre-pivot/50-mtgpulog.sh`, 1246 bytes, verified
+   with `lsinitrd -f`) yet the boot still logged all four `-ENOENT` lines
+   above, and no mtgpu bind mount existed (`findmnt /var/log/mtgpu` empty).
+   The hook is best-effort (`exit 0` on every failure), so a silent runtime
+   failure cannot be diagnosed from the initramfs (whose journal is not
+   persisted).  It is retained in the package as a belt-and-braces fallback,
+   but it is NOT the fix.
+3. **Capture the real root in the driver and resolve workqueue paths
+   against it (implemented in 3.1.0-20 — the primary fix).**  New
+   `src/common/mt-root-path.c` / `inc/common/mt-root-path.h`: at module init,
+   in the loading process' context (a `kmod` process, whose `fs_root` is the
+   real root by then), the driver captures the real root (`kern_path("/")`,
+   refusing the initramfs tmpfs superblock).  The open-source wrappers the
+   closed core already calls — `os_filp_open()` and `os_kern_path_create()`
+   (both verified as PLT relocations in `objs/x86_64/mtgpu_core.o_binary`) —
+   now route absolute-path calls from kernel threads through the captured
+   root: `file_open_root()` for opens and `dentry_open(O_PATH)` +
+   `start_creating_path(root_fd, …)` for the create path.  Only exported
+   kernel interfaces are used; the vendor core object is untouched (hash
+   still `d0fdaceab37bce7387d376f8a87a2e9dbf210eeccf4f4f7c67f8dee83f4e8200`).
+   Probe evidence: `tests/xid-root-probe` (2026-11-30, kernel 7.3.6) ran
+   mkdir and `file_open_root` through a captured root fd *from a kworker*
+   and both landed on the real btrfs root (sb_dev=0x26): "XIDROOT mkdir:
+   created via root fd (real root)", "file_open_root OK, wrote 46 bytes".
+   Mechanism evidence: `tests/xid-ctx-probe` (2026-11-27, reproduced
+   2026-11-30): kworker resolves against init_fs (sb_dev=0x4, nullfs),
+   process context against the real root (sb_dev=0x26, btrfs).
 
 `/usr/lib/tmpfiles.d/mtgpu.conf` still pre-creates `/var/log/mtgpu` and
 `event_report` on the real root so the bind-mount target exists before the

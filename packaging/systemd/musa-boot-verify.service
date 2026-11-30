@@ -21,8 +21,11 @@ ConditionPathExists=!/etc/modprobe.d/blacklist-mtgpu.conf
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/bash /home/axogm/Documents/project/musa-fedora/scripts/compute-mode-boot-verify.sh --systemd --wait 90 --out-dir /var/log/musa-fedora
-TimeoutStartSec=300
+# --with-suite runs the full verify-musa.sh gate; --skip-memcpy keeps the
+# suite inside the host's memory budget on the 7.4 GiB validation host
+# (2026-11-27 gates ran with --skip-memcpy for the same reason).
+ExecStart=/usr/bin/bash /home/axogm/Documents/project/musa-fedora/scripts/compute-mode-boot-verify.sh --systemd --wait 90 --out-dir /var/log/musa-fedora --with-suite --skip-memcpy
+TimeoutStartSec=600
 RemainAfterExit=no
 Nice=10
 IOSchedulingClass=idle

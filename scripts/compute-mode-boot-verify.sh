@@ -34,6 +34,9 @@ while (($#)); do
         --wait)       WAIT_SECS="${2:-60}"; shift 2 ;;
         --out-dir)    OUT_DIR="${2:-$OUT_DIR}"; shift 2 ;;
         --with-suite) WITH_SUITE=1; shift ;;
+        # Extra args passed verbatim to verify-musa.sh (e.g. --skip-memcpy on
+        # memory-constrained hosts; the 7.4 GiB validation host uses it).
+        --skip-memcpy) SUITE_ARGS="${SUITE_ARGS:-} --skip-memcpy"; shift ;;
         --systemd)    SYSTEMD=1; shift ;;
         -h|--help)    sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "usage: $0 [--wait SECS] [--out-dir DIR] [--with-suite] [--systemd]" >&2; exit 2 ;;
@@ -202,6 +205,44 @@ else
     ok "no 'Invalid cmd_type' entry this boot"
 fi
 
+# ------------------------------------------------------------------ XID record
+# Evidence for the mtgpu-dkms mt-root-path fix (3.1.0-20): the vendor core's
+# workqueue used to resolve /var/log/mtgpu against init_fs (the initramfs
+# rootfs), so the event-report tree and the per-GPU XID record file were never
+# written and every boot logged -ENOENT. After the fix the driver captures the
+# real root at module init and the record file is created on the real
+# filesystem. See docs/root-cause-mtgpu-xid-initramfs-2026-11-27.md and
+# docs/hardware-validation-2026-11-30.md.
+hdr "6b. vendor XID record (mt-root-path fix)"
+if journalctl -k -b 0 2>/dev/null | grep -q 'captured real root for workqueue'; then
+    ok "driver captured the real root at module init"
+    journalctl -k -b 0 2>/dev/null | grep 'captured real root' | sed 's/^/    /'
+else
+    wrn "no 'captured real root' line this boot (check build_version)"
+fi
+xid_fail="$(journalctl -k -b 0 2>/dev/null | grep -E 'Failed to create directory: /var/log/mtgpu|xid_record file create fd failed' || true)"
+if [[ -n "$xid_fail" ]]; then
+    bad "XID record directory creation failed this boot:"
+    printf '%s\n' "$xid_fail" | sed 's/^/    /'
+else
+    ok "no 'Failed to create directory: /var/log/mtgpu' and no 'xid_record file create fd failed' this boot"
+fi
+uuid_dir="$(find /var/log/mtgpu/event_report -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)"
+if [[ -n "$uuid_dir" ]]; then
+    ok "event_report per-device directory present: $uuid_dir"
+    ls -la "$uuid_dir" 2>/dev/null | sed 's/^/    /'
+    rec="$(find "$uuid_dir" -name 'xid_records*' -type f 2>/dev/null | head -1)"
+    if [[ -n "$rec" ]]; then
+        ok "XID record file present: $rec"
+        stat -c '    %n size=%s mtime=%y' "$rec"
+        head -c 256 "$rec" 2>/dev/null | od -c | head -5 | sed 's/^/    /'
+    else
+        wrn "no XID record file under $uuid_dir (vendor core writes it on the first event_report trigger, not necessarily at init)"
+    fi
+else
+    bad "no per-device directory under /var/log/mtgpu/event_report"
+fi
+
 # ------------------------------------------------------------------ packages
 hdr "7. installed packages"
 for p in musa-runtime musa-runtime-display musa-sdk musa-toolkit mtgpu-dkms mtgpu-firmware; do
@@ -237,7 +278,8 @@ fi
 # -------------------------------------------------------------- optional suite
 if (( WITH_SUITE )) && [[ -x "$ROOT/scripts/verify-musa.sh" ]]; then
     hdr "9. full MUSA suite (verify-musa.sh)"
-    if bash "$ROOT/scripts/verify-musa.sh"; then
+    # shellcheck disable=SC2086
+    if bash "$ROOT/scripts/verify-musa.sh" ${SUITE_ARGS:-}; then
         ok "verify-musa.sh reported success"
     else
         bad "verify-musa.sh reported a failure (see output above)"

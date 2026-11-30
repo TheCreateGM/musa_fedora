@@ -37,6 +37,7 @@ ifneq ($(wildcard ${PWD}/src/mtgpu/ion/Makefile),)
 endif
 
 mtgpu-objs += src/common/os-interface.o \
+	src/common/mt-root-path.o \
 	src/common/os-interface-drm.o \
 	src/mtgpu/mtgpu_drv.o \
 	src/mtgpu/mtgpu_ob_conf_fixup.o \

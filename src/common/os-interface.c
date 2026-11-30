@@ -126,6 +126,7 @@
 
 #include "mtgpu_device.h"
 #include "os-interface.h"
+#include "common/mt-root-path.h"
 #include "mtgpu_ob_conf_fixup.h"
 #if defined(SUPPORT_ION)
 #include "ion/ion.h"
@@ -3893,6 +3894,22 @@ void *os_cmpxchg(void **ptr, void *old, void *new)
 
 struct file *os_filp_open(const char *filename, int flags, umode_t mode)
 {
+	/*
+	 * The vendor core opens the per-device XID record file from a
+	 * workqueue. Kernel threads resolve absolute paths against init_fs (the
+	 * initramfs), so the real root has to be handed to the lookup
+	 * explicitly; see common/mt-root-path.h. Any other caller, and a
+	 * workqueue call made before the real root was captured, keeps the
+	 * original behaviour.
+	 */
+	if (filename && filename[0] == '/') {
+		struct file *real;
+
+		real = mt_root_path_open(filename, flags, mode);
+		if (!IS_ERR(real) || PTR_ERR(real) != -EAGAIN)
+			return real;
+	}
+
 	return filp_open(filename, flags, mode);
 }
 
@@ -4323,10 +4340,47 @@ struct dentry *os_kern_path_create(int dfd, const char *name,
 				   struct path *path,
 				   unsigned int lookup_flags)
 {
+	/*
+	 * The vendor core's mtgpu_drv_mkdir() (closed object, single caller of
+	 * this wrapper) looks the directory up with LOOKUP_DIRECTORY only.
+	 * fs/namei.c documents that a missing last component then yields
+	 * -ENOENT instead of a negative dentry, so the vfs_mkdir() that follows
+	 * never runs unless the directory already exists: the driver can find a
+	 * directory but cannot create one, and logs
+	 *
+	 *   Failed to create directory: /var/log/mtgpu, ret = -2
+	 *
+	 * on every boot, then "xid_record file create fd failed" because the
+	 * event-report tree it opens the record file in was never created.
+	 *
+	 * Adding LOOKUP_CREATE makes the lookup return the negative dentry the
+	 * kernel expects the caller to vfs_mkdir(), which restores the
+	 * create-or-exist behaviour the function name promises. The flag is only
+	 * added for directory lookups that did not ask for it, so a creating
+	 * lookup becomes no less strict about its result.
+	 */
+	if ((lookup_flags & LOOKUP_DIRECTORY) && !(lookup_flags & LOOKUP_CREATE))
+		lookup_flags |= LOOKUP_CREATE;
 #ifdef MT_VFS_MKDIR_RETURNS_DENTRY
 	struct mt_os_path *ctx = container_of(path, struct mt_os_path, path);
 
 	ctx->mkdir_called = false;
+
+	/*
+	 * mtgpu_drv_mkdir() runs in drv_mkdir_work_func() (a workqueue), and a
+	 * kernel thread resolves an absolute path against init_fs, whose root
+	 * is the initramfs rather than the real root. Resolve it against the
+	 * captured real root instead; -EAGAIN means the root is not available
+	 * (yet) and the original resolution is kept.
+	 */
+	if (dfd == AT_FDCWD && name && name[0] == '/') {
+		struct dentry *real;
+
+		real = mt_root_path_create(name, path, lookup_flags);
+		if (!IS_ERR(real) || PTR_ERR(real) != -EAGAIN)
+			return real;
+	}
+
 	return start_creating_path(dfd, name, path, lookup_flags);
 #else
 	return kern_path_create(dfd, name, path, lookup_flags);
@@ -4355,7 +4409,22 @@ int os_vfs_mkdir(struct path *path, struct dentry *dentry, umode_t mode)
 #endif
 				    );
 	ctx->mkdir_called = true;
-	return PTR_ERR_OR_ZERO(ctx->mkdir_result);
+
+	/*
+	 * os_done_path_create() passes mkdir_result to end_creating_path(),
+	 * which dputs it; an ERR_PTR there would dereference an error value.
+	 * vfs_mkdir() does not consume the caller's dentry reference on
+	 * failure, so record that dentry and report the error. -EEXIST is the
+	 * postcondition the caller asked for and is reported as success.
+	 */
+	if (IS_ERR(ctx->mkdir_result)) {
+		int err = PTR_ERR(ctx->mkdir_result);
+
+		ctx->mkdir_result = dentry;
+		return err == -EEXIST ? 0 : err;
+	}
+
+	return 0;
 #elif defined(OS_VFS_MKDIR_USE_USER_NAMESPACE)
 	struct user_namespace *mnt_userns = current_user_ns();
 

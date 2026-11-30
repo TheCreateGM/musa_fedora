@@ -12,7 +12,7 @@
 
 Name:           mtgpu-dkms
 Version:        3.1.0
-Release:        19%{?dist}
+Release:        20%{?dist}
 Summary:        DKMS kernel driver source for Moore Threads GPUs (mtgpu)
 
 License:        GPL-2.0-only
@@ -147,10 +147,13 @@ MTGPU_TMPFILES
 
 # The driver creates that tree from a kernel workqueue, which resolves paths
 # against init_fs (the initramfs rootfs superblock) rather than the real root.
-# Bind the real directory over the initramfs path before switch_root so the
-# workqueue reaches the real filesystem, and ship driver release 19's
-# create-or-exist mkdir so the per-device UUID directory is created on demand
-# instead of being looked up and missed.
+# Release 20 fixes this in the driver itself (mt-root-path: the real root is
+# captured at module init and workqueue lookups resolve against it); the
+# dracut hook below is retained as a belt-and-braces fallback for hosts where
+# the capture has not happened before the first mkdir (it is best-effort and
+# never blocks a boot).  Release 19's create-or-exist mkdir is kept so the
+# per-device UUID directory is created on demand instead of being looked up
+# and missed.
 mkdir -p %{buildroot}/usr/lib/dracut/modules.d/90mtgpu-logdir
 install -m 0755 dracut/90mtgpu-logdir/module-setup.sh \
     %{buildroot}/usr/lib/dracut/modules.d/90mtgpu-logdir/module-setup.sh
@@ -224,6 +227,27 @@ fi
 depmod -a >/dev/null 2>&1 || :
 
 %changelog
+* Mon Nov 30 2026 MUSA Fedora Team <musa@fedoraproject.org> - 3.1.0-20
+- Fix the vendor XID record file in the driver itself with mt-root-path
+  (inc/common/mt-root-path.h, src/common/mt-root-path.c). At module init, in
+  the loading process' context, the driver captures the real root; the
+  vendor core's workqueue file operations (mtgpu_drv_mkdir via
+  os_kern_path_create, the record-file open via os_filp_open) now resolve
+  absolute paths against that captured root instead of init_fs, whose root
+  is the initramfs after switch_root. A kernel thread that runs before the
+  capture (or after module exit) keeps the original resolution, and an
+  initramfs-era capture is refused, so the change cannot regress a working
+  setup. Uses only exported kernel interfaces (kern_path, dentry_open,
+  file_open_root, start_creating_path); no VFS internals touched.
+- Release 19's dracut bind-mount (90mtgpu-logdir) proved insufficient on the
+  validation host: the 2026-11-30 01:47 boot still logged "Failed to create
+  directory: /var/log/mtgpu/event_report, ret = -2" and "xid_record file
+  create fd failed" with the hook present in the initramfs. It is retained
+  unchanged as a best-effort fallback; the kernel-side capture is the
+  primary fix. Evidence: docs/hardware-validation-2026-11-30.md,
+  tests/xid-root-probe (kworker mkdir and file_open_root via a captured root
+  fd both succeed on the real btrfs root, sb_dev=0x26).
+- The LOOKUP_CREATE fix for os_kern_path_create from release 19 is kept.
 * Mon Nov 30 2026 MUSA Fedora Team <musa@fedoraproject.org> - 3.1.0-19
 - Fix the vendor XID record file that was never written. Two independent
   defects, both addressed:

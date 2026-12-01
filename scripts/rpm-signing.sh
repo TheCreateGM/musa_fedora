@@ -150,7 +150,9 @@ collect_rpms() {
 rpm_is_signed() {
     local out
     out="$(rpm -Kv "$1" 2>/dev/null || true)"
-    grep -qE 'signature, key ID' <<<"$out"
+    # rpm 4.x printed '... signature, key ID <hex>: OK'; rpm 6.x prints
+    # '... signature, key fingerprint: <hex>: OK'. Accept both, for any state.
+    grep -qE 'signature, key (ID|fingerprint)' <<<"$out"
 }
 
 do_sign() {

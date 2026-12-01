@@ -81,6 +81,28 @@ pkexec rpm -e gpg-pubkey-763a7d1470e1672e236f290efba85a80c8d8bc89
 Re-run `scripts/rpm-signing.sh sign` after each local rebuild: a freshly built
 package is unsigned until signed, and `check` reports the current ratio.
 
+## Re-sign + detector fix — 2026-12-01
+
+`check` reported `0/8` on the current local-build tree even though the doc
+recorded 8/8 on 2026-11-30 — two independent causes, both fixed:
+
+1. **Real drift:** the 2026-11-30 late rebuilds (cuda-compat 1.0.0-3 header
+   fix, mtgpu-dkms 3.1.0-20) refreshed the RPMs after the last signing pass,
+   leaving the tree unsigned — exactly the "re-sign after each rebuild" rule
+   above, which had been missed. `sign` re-signed all 8 packages with the
+   current key `BFAB85E6884C116DAA985DF0C2B44B18E3841DC2`
+   (`SIGNED_PACKAGES: 8`), `verify` reports `VERIFIED_PACKAGES: 8`, and plain
+   `rpm -K` reports `digests signatures OK` for 8/8 against the system keyring.
+2. **Detector bug:** `rpm_is_signed()` grepped `rpm -Kv` for
+   `signature, key ID`, but RPM 6.1.0 prints `signature, key fingerprint:` —
+   so `check` counted every signed package as unsigned. The regex now accepts
+   both formats, and `check` reports `8/8`.
+
+The rpm-signing state as of this date: tracked `.asc` and `signing-key.fpr`
+match the only secret key in the builder keyring (`BFAB85E6…`); the revocation
+certificates for both the rotated-out key (`763A7D14…`) and the current key
+exist locally under `packaging/rpm/keys/` and remain untracked by git.
+
 ## Key rotation — 2026-11-27 (session 4)
 
 The 2026-11-17 key could no longer sign non-interactively: the gpg-agent

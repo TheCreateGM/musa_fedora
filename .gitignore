@@ -116,3 +116,8 @@ cmake-build-*/
 # musa-cuda-compat: the shims are build output of src/*.S
 packaging/cuda-compat/libcudart.so.*
 packaging/cuda-compat/libcuda.so.*
+
+# VM-first validation: base cloud images, overlays and console logs are local
+# artifacts (scripts/test-vm-install.sh regenerates them).
+.vm/images/
+.vm/run/

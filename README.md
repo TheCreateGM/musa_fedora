@@ -1,13 +1,18 @@
 # MUSA on Fedora — MTT S30
 
-> **Live safety note (2026-11-30 audit):** the bound S30 generated multiple
-> GPU firmware MMU page-fault/XID reports and repeated zero-freed-page memory
-> purges in the current boot; two host OOM kills also occurred. The initiating
-> workload/root cause is not established. No GPU tests were run in the latest
-> audit; prior successful runs are dated evidence, not a current stability
-> guarantee. Do not run more GPU workloads or unbind/reload the driver until
-> the fault is diagnosed. See
-> [the live audit](docs/live-host-audit-2026-11-30-session3.md).
+> **Fault status (updated 2026-11-30 session 4):** the intermittent S30 compute
+> page fault recorded in the [session 3 live audit](docs/live-host-audit-2026-11-30-session3.md)
+> has been root-caused — see
+> [root-cause-gpu-page-fault-2026-11-30](docs/root-cause-gpu-page-fault-2026-11-30.md).
+> The fault is a firmware MMU page-table read fault during CDM compute
+> submission (`XID=1000003-gpu_memory_page_fault SEV=warn`, `FW_PANIC:false`);
+> the firmware recovers and the device continues to function. It is not a
+> deterministic kernel out-of-bounds (static bounds analysis + 21 controlled
+> `gemv_bench` runs, 0 new faults, numerically correct). No driver or firmware
+> code was changed in response; a deterministic reproducer under memory
+> pressure is still open. The current boot (2026-12-01) shows the driver bound
+> and no new fault entries. GPU workloads remain limited to the controlled
+> tests in `tests/` until the reproducer closes the item.
 
 MUSA driver/runtime packaging and test sources for the **Moore Threads MTT S30**
 (`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.6-300.fc45.x86_64`.
@@ -35,6 +40,28 @@ default (`scripts/compute-mode.sh disable`). See the
 For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
+
+### Updates — 2026-12-01 (VM gate FAIL root-caused: corrupt staged RPMs + Copr edge outage)
+
+- **The VM install gate's `pass=1 fail=3` is root-caused with byte-level
+  evidence:** two staged RPMs (`musa-runtime-1.5.4-8`, `musa-sdk-5.2.0-7`) had
+  intact COPR-signed headers but corrupted payloads — `rpm -Kv` shows `Payload
+  SHA256 digest: BAD` on the *host*, and the whole-file sha256 matches neither
+  checksum COPR publishes. The corrupt bytes came from the COPR download edge,
+  which is currently answering HTTP 500 for every RPM artifact (repodata still
+  serves). The guest's install transaction correctly refused the bad packages;
+  everything else in the guest run is cascade. Record:
+  [session-2026-12-01-vm-gate-corruption](docs/session-2026-12-01-vm-gate-corruption.md).
+- **The host system is unaffected:** `rpm -V musa-runtime musa-sdk` is silent,
+  the driver is bound this boot with no new fault entries.
+- **`scripts/test-vm-install.sh` hardened:** staged-closure integrity gate
+  (rpm digest self-check + published-checksum match + verified re-fetch), a
+  journal-noise filter for the guest report, and in-guest dracut diagnostics
+  (the one open guest item: kernel-install's initramfs build for 7.3.6 failed
+  with no diagnosable error — the next run will print the real cause).
+- **Blocked upstream:** Copr artifact GETs return 500 (lighttpd) across
+  projects; the VM gate re-run and the closure re-fetch wait on that edge. The
+  COPR *API* (monitoring, `copr-cli`) still works.
 
 ### Updates — 2026-11-30 (session 2: boot gate closed + 1.99x faster LLM inference)
 

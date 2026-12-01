@@ -41,6 +41,20 @@ For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
 
+### Updates — 2026-12-01 (fault-reproducer soak: 26 400 CDM runs, 0 faults)
+
+- **`scripts/s30-soak-repro.sh` implements the root-cause doc's step 1** — a
+  bounded reproducer soak with a kernel/xid fault watcher that stores every
+  event with its memory-pressure state, a capped memory-pressure arm
+  (`tests/soak/memhog.c` inside a `MemoryMax`-limited systemd scope so oomd can
+  only kill the pressure scope), and wave-driven `gemv_bench` load that stops
+  on the first fault. Record:
+  [session-2026-12-01-soak-repro](docs/session-2026-12-01-soak-repro.md).
+- **First run: `SOAK_STATUS: PASS`** — 3776 waves ≈ 26 400 GEMV executions on
+  the S30 in 20 minutes, **0 new kernel faults**, `musaInfo rc=0` after. The
+  pressure arm declined to arm (MemAvailable 1104 MiB < 2500 MiB floor), so the
+  memory-pressure trigger remains the one uncovered variable.
+
 ### Updates — 2026-12-01 (VM gate FAIL root-caused: corrupt staged RPMs + Copr edge outage)
 
 - **The VM install gate's `pass=1 fail=3` is root-caused with byte-level

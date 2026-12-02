@@ -47,6 +47,7 @@ packaging/rpm/local-build/
 packaging/rpm/local-build-dkms/
 packaging/rpm/local-build-va/
 packaging/rpm/local-build20/
+packaging/rpm/local-build21/
 packaging/rpm/work/
 
 # The generated source tarballs are rebuilt from the vendor debs by

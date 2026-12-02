@@ -41,7 +41,22 @@ For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
 
-### Updates — 2026-12-02 (CUDA compat source isolation + full reverify)
+### Updates — 2026-12-02 (host audit + CUDA compat source isolation)
+
+- Read-only host baseline recorded in
+  [live-host-audit-2026-12-02](docs/live-host-audit-2026-12-02.md), with the
+  configuration/log snapshot at `musa-data/host-backups/pre-musa-task-baseline-20261202/`.
+  The host is Fedora 45 / kernel 7.3.6 with S30 PCI `1ed5:0102` bound to
+  `mtgpu`. Runtime 1.5.4 detected the card and vendor 1 GiB `muMemcpyTest`
+  passed; SDK 5.2.0 `musaInfo` returned expected driver-API error 36. This was
+  not broad GPU validation. The current boot has GPU-memory purge messages and
+  two OOM kills, so further S30 workloads and memory-heavy VM tests are
+  withheld; no current-boot GPU page-fault/XID/Oops lines were found.
+- COPR currently reports the `mtgpu-dkms 3.1.0-21` and
+  `musa-cuda-compat 1.0.0-4` builds succeeded in all five configured x86_64
+  chroots in both projects. `verify-copr-chroots.sh`: **24/24**. A Fedora 45
+  local-RPM VM install gate including `musa-cuda-compat 1.0.0-4` reported
+  **5/0**; this guest had no S30 and proves package installability only.
 
 - `musa-cuda-compat` is now `1.0.0-4`. Its source staging no longer copies
   host-built shim `.so` files or Python bytecode into the SRPM; the target

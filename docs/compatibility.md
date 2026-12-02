@@ -175,6 +175,14 @@ re-ran the affected gates. Full record:
   `tests/cuda-compat/run.sh` **17 passed / 0 failed**; and
   `tests/musa-infer/run.sh` **PASS** for CPU/GPU comparison, greedy decode,
   and chat-template output.
+- Controlled S30 performance revalidation passed with no new kernel fault:
+  pinned H2D 6.3 GB/s, pinned D2H 6.4 GB/s, 2.7 microseconds per launch,
+  best effective triad bandwidth 51.4 GB/s at `blockDim=1024`, and 1.14x
+  two-stream overlap. The `PreferShared` cache-control API remains unsupported
+  by the mp_10 runtime and is explicitly skipped rather than emulated.
+- VAAPI revalidation passed **14/0/0**: the S30 advertised 20 profiles, and
+  an H.264 encode produced a 425,503-byte bitstream that decoded cleanly. No
+  fault was added to the kernel journal during the run.
 - Scope boundary remains unchanged: Fedora is not vendor-qualified for the
   S30. The validated paths are GPU detection, driver initialization, memory,
   MUSA compiler/runtime compute, CUDA source/binary compatibility, limited

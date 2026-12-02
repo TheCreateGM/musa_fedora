@@ -80,7 +80,7 @@ show_plan() {
     echo
     echo "Build/package command: TMPDIR=/var/tmp packaging/rpm/build-all.sh"
     echo "Install command: scripts/install.sh --install"
-    echo "The package helper verifies the exact six RPM versions and their digests."
+    echo "The package helper verifies the exact seven RPM versions and their digests."
     echo "It backs up existing module/config files under /var/backups/musa-fedora,"
     echo "uses pkexec with DNF, and refuses if mtgpu is loaded."
     echo "It does not load/unload/rebind a module or edit boot arguments."
@@ -100,7 +100,7 @@ Usage: scripts/install.sh [--status|--plan|--install] [--rpm-dir DIR] [--yes]
 
   --status       Report the current component manifest.
   --plan         Show the validated RPM installation plan.
-  --install      Install the five pinned RPMs with DNF through pkexec.
+  --install      Install the seven pinned RPMs with DNF through pkexec.
   --rpm-dir DIR  Use a local RPM tree (default: packaging/rpm/local-build/RPMS).
   --yes          Skip the interactive prompt after reviewing the plan.
 

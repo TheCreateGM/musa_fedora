@@ -245,3 +245,47 @@ analysis and exact artifact hash are in the
 [legacy core IBT report](/home/axogm/Documents/project/musa-data/research/official-mobi-maliang-2.1.1/legacy-core-ibt-analysis-2026-11-12.md).
 Porting its visible Linux API calls would not resolve the binary core's IBT
 defects.
+
+## Bounded `conftest` probe concurrency (`mtgpu-dkms` 3.1.0-21, 2026-12-02)
+
+The vendor `conftest` script (`conftest` and `driver-s30-3.1.0/conftest`)
+originally launched every header, symbol, type, struct-field, enum, and text
+probe in `conftest_test_custom()` and `conftest_test_things_exist()` as an
+unbounded background job (`{ ...; } &`) and waited only at the end of the
+phase. Because the `mtgpu` feature matrix runs hundreds of compiler probes, a
+single `make` or DKMS build forked hundreds of concurrent `gcc`/`cc1`
+processes.
+
+In a memory-constrained build host or clean-install VM (2.5 GiB RAM, 3 vCPUs),
+the guest kernel OOM-killer reaped `cc1` mid-probe
+(`Out of memory: Killed process ... (cc1)`, `task_memcg=/system.slice/cloud-init-main.service`),
+leaving `mtgpu.ko` unbuilt during the `mtgpu-dkms` `%post` scriptlet.
+
+Fix (`conftest_throttle` / `conftest_wait_all`, `CONFTEST_MAX_JOBS=4` default,
+overridable via environment):
+
+- Keeps at most `CONFTEST_MAX_JOBS` probes in flight simultaneously using
+  `wait -n` while evaluating the exact same probe set under the same
+  `conftest_dbg.lock`.
+- A/B comparison inside an isolated Fedora 45 VM (`2560 MiB` RAM, 3 vCPUs,
+  `musa-data/research/conftest-throttle-2026-12-02/vm-conftest-ab.sh`, log
+  `.logs/vm-conftest-ab-20261202T025249Z.console.log`):
+  - **Throttled (`new`, `CONFTEST_MAX_JOBS=4`)**: `exit=0`, `elapsed=10s`,
+    `memfreeMB=1685` (from `1962 MiB`), 0 OOM kills, generated 203-line
+    `conftest.h` (`sha256: 5a9413c76c370eaa51223e6b40433744c18ab7d614e64698b981eaa7bb14cce3`).
+  - **Unbounded (`old`)**: triggered repeated `cc1` and `cloud-init` global
+    OOM kills in the same guest (`elapsed=405+s`). It eventually returned
+    `exit=0` with a 203-line header, but the header's feature-macro set
+    differed from the complete throttled result. Thus the old failure can
+    silently misclassify probes after compiler children are killed; it is not
+    merely a performance problem. Header ordering is also nondeterministic, so
+    byte-identical output is not claimed even between healthy runs.
+- The complete release was then validated in a separate Fedora 45 VM gate
+  (3072 MiB RAM, 2 vCPUs): `mtgpu-dkms-3.1.0-21` installed, an explicit DKMS
+  retry built `mtgpu.ko.xz` for guest kernel `7.3.6-300.fc45.x86_64`, and the
+  gate reported **5 passed / 0 failed**. The retry is reported separately
+  because the package scriptlet did not leave a module at the path initially
+  searched by the harness. This was a local-build installability test, not a
+  published-artifact verification.
+- Packaged in `mtgpu-dkms-3.1.0-21` (COPR builds `11419389` / `11419390`,
+  succeeded on `fedora-43/44/45/eln/rawhide-x86_64`).

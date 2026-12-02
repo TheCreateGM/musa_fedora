@@ -148,3 +148,36 @@ re-ran the affected gates. Full record:
   keyring and of `1.0.0-2` into the host were still awaiting the
   authorization dialog at session end; host remains on `1.0.0-1` (verified,
   functional).
+
+## 2026-12-02 — `mtgpu-dkms` 3.1.0-21 and current live S30 revalidation
+
+- Host baseline: Fedora Linux 45 Workstation, kernel
+  `7.3.6-300.fc45.x86_64`, MTT S30 `[1ed5:0102]` bound to `mtgpu`; the Intel
+  UHD 770 remains the display device and the S30 runs in headless compute
+  mode. The installed package set is `mtgpu-dkms-3.1.0-21`,
+  `mtgpu-firmware-3.1.0-5`, `musa-runtime-1.5.4-8`,
+  `musa-runtime-va-1.5.4-8`, `musa-sdk-5.2.0-7`,
+  `musa-toolkit-3.1.0-6`, and `musa-cuda-compat-1.0.0-3`.
+- Release 21 bounds the vendor kernel feature probe to four concurrent
+  compiler jobs by default. An isolated 2560 MiB Fedora 45 A/B run showed the
+  unbounded variant suffering repeated `cc1` OOM kills while the throttled
+  variant completed in 10 seconds without an OOM kill. A separate 3072 MiB
+  install gate built `mtgpu.ko.xz` for guest kernel `7.3.6-300.fc45.x86_64`
+  and reported **5 passed / 0 failed**; this is local-build installability
+  evidence, not published-artifact verification.
+- COPR builds `11419389` (`axogm/musa-fedora`) and `11419390`
+  (`axogm/musa-mtt-s30`) succeeded for `mtgpu-dkms-3.1.0-21` on
+  `fedora-43/44/45/eln/rawhide-x86_64`. The live artifact/version audit
+  reports **24 passed / 0 failed** for the eight-package set in both
+  projects.
+- Live MTT S30 revalidation after the VM gate:
+  `scripts/verify-musa.sh --skip-memcpy` **15 passed / 0 failed / 2 skipped**;
+  `tests/cuda-compat/run.sh` **17 passed / 0 failed**; and
+  `tests/musa-infer/run.sh` **PASS** for CPU/GPU comparison, greedy decode,
+  and chat-template output.
+- Scope boundary remains unchanged: Fedora is not vendor-qualified for the
+  S30. The validated paths are GPU detection, driver initialization, memory,
+  MUSA compiler/runtime compute, CUDA source/binary compatibility, limited
+  CUDA-compat API coverage, headless Vulkan, and the tested MUSA inference
+  path. Moore Threads OpenCL, display rendering by the S30, and unqualified
+  framework support are not claimed.

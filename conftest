@@ -33,6 +33,43 @@ CONFTEST_COMPILE_PREAMBLE=""
 CONFTEST_MACRO_PREFIX="OS_"
 CONFTEST_DBG_LOCK="${WORK_DIR}/${CONFTEST_SYM}_dbg.lock"
 
+# ---------------------------------------------------------------------------
+# Bounded concurrency for the feature probes.
+#
+# The probe loops below (conftest_test_custom, conftest_test_things_exist) used
+# to launch every check as a bare background job -- "{ ...; } &" with no cap --
+# and only waited at the very end. The mtgpu feature matrix is large (hundreds
+# of header/symbol/type/field/text checks), so one conftest run forked every
+# gcc/cc1 at once. On a build host with only a few gigabytes of RAM (and in a
+# small virtual machine) the kernel OOM-killer reaped cc1 mid-probe and the
+# module failed to build ("Out of memory: Killed process ... (cc1)").
+#
+# conftest_throttle keeps at most CONFTEST_MAX_JOBS probes in flight. Each
+# probe is still evaluated and writes the same macro under the same lock. The
+# probe set is unchanged; because completion order is still nondeterministic,
+# the generated header is not guaranteed to be byte-identical between runs.
+# Only the peak fork count and memory footprint drop. Override the cap with
+# CONFTEST_MAX_JOBS in the environment.
+CONFTEST_MAX_JOBS="${CONFTEST_MAX_JOBS:-4}"
+CONFTEST_JOBS_RUNNING=0
+
+conftest_throttle()
+{
+    CONFTEST_JOBS_RUNNING=$((CONFTEST_JOBS_RUNNING + 1))
+    while (( CONFTEST_JOBS_RUNNING > CONFTEST_MAX_JOBS )); do
+        wait -n
+        CONFTEST_JOBS_RUNNING=$((CONFTEST_JOBS_RUNNING - 1))
+    done
+}
+
+# Reap every in-flight probe and reset the accounting. Used wherever the
+# script previously called a bare "wait".
+conftest_wait_all()
+{
+    wait
+    CONFTEST_JOBS_RUNNING=0
+}
+
 conftest_make_exist_macro()
 {
     local name="$1"
@@ -1683,6 +1720,7 @@ conftest_test_custom()
 
         conftest_test_custom_check_item "$src_code" "$macro" "$desc"
     }&
+    conftest_throttle
     done
 }
 
@@ -1692,12 +1730,13 @@ conftest_test_things_exist()
     {
         conftest_test_header_exist "$header"
     }&
+    conftest_throttle
     done
     # The header detection task must be completed first because
     # the rest of the compilation detection task depends on it.
     # So here we wait for the subprocess corresponding to the
     # detecting header file task to complete.
-    wait
+    conftest_wait_all
 
     # Resolve the DRM transaction rename before probing callback signatures.
     conftest_test_type_exist 'struct drm_atomic_commit' '#include <drm/drm_atomic.h>'
@@ -1709,12 +1748,14 @@ conftest_test_things_exist()
     {
         conftest_test_func_exist "$func" "${TEST_FUNCS[$func]}"
     }&
+    conftest_throttle
     done
 
     for type in "${!TEST_TYPES[@]}"; do
     {
         conftest_test_type_exist "$type" "${TEST_TYPES[$type]}"
     }&
+    conftest_throttle
     done
 
     for type_field in "${!TEST_TYPE_FIELDS[@]}"; do
@@ -1724,18 +1765,21 @@ conftest_test_things_exist()
         local field="${tmps[2]}"
         conftest_test_type_field_exist "$type" "$field" "${TEST_TYPE_FIELDS[$type_field]}"
     }&
+    conftest_throttle
     done
 
     for enum_field in "${!TEST_ENUM_FIELDS[@]}"; do
     {
         conftest_test_enum_field_exist "$enum_field" "${TEST_ENUM_FIELDS[$enum_field]}"
     }&
+    conftest_throttle
     done
 
     for text in "${!TEST_TEXT[@]}"; do
     {
         conftest_test_text_exist "$text" "${TEST_TEXT[$text]}"
     }&
+    conftest_throttle
     done
 }
 
@@ -1977,7 +2021,7 @@ conftest_run()
 
     # Before completing the header file, it is necessary to wait for all
     # the subprocesses corresponding to the compile detection task to complete.
-    wait
+    conftest_wait_all
     conftest_complete_config_header
 }
 

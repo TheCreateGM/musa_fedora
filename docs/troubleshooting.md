@@ -53,6 +53,55 @@ was live; this is historical evidence only. Build logs are under
 `/home/axogm/Documents/project/musa-data/research/musa-fedora-live-validation-2026-11-12/`
 and `musa-data/research/builds/`.
 
+## `mcc` device compile: `'musa_surface_types.h' file not found`
+
+Symptom — compiling a MUSA kernel with the packaged 5.2.0 compiler fails at the
+very first include:
+
+```
+$ /usr/local/musa-5.2/bin/mcc --offload-arch=mp_10 -o t t.mu
+In file included from /usr/local/musa-5.2/lib/clang/14.0.0/include/__clang_musa_runtime_wrapper.h:117:
+/usr/local/musa/include/musa_runtime.h:69:10: fatal error: 'musa_surface_types.h' file not found
+#include "musa_surface_types.h"
+         ^~~~~~~~~~~~~~~~~~~~~~
+1 error generated when compiling for mp_10.
+```
+
+Cause — the stack installs two MUSA prefixes and they carry *different* header
+sets:
+
+* `/usr/local/musa` is the **validated 1.5.4 runtime** (the ABI the mtgpu 3.1.0
+  kernel driver supports). It is a runtime-only payload: its
+  `include/musa_runtime.h` includes `musa_surface_types.h`, but the 1.5.4 deb it
+  is unpacked from never shipped that file (it still has the old
+  `surface_types.h` name — the vendor renamed the headers only in 5.2).
+* `/usr/local/musa-5.2` is the **SDK** and ships a self-consistent header set
+  (including `musa_surface_types.h`).
+
+The 5.2 `mcc` hardcodes `/usr/local/musa` as a detected "MUSA installation"
+(`mcc -v` prints `Found MUSA installation: /usr/local/musa, for musa version
+1.4`) and searches that prefix's `include/` **ahead of** its own SDK
+`include/`. So `musa_runtime.h` resolves to the incomplete 1.5.4 copy and the
+include it needs is missing. Clearing `MUSA_HOME` does not change this; the
+detection is hardcoded.
+
+Fix — pass the SDK include explicitly, which is the invocation every project
+gate already uses (`scripts/verify-musa.sh`,
+`scripts/test-container-install.sh`, `tests/cuda-compat/container-test.sh`,
+`scripts/test-vm-install.sh`):
+
+```sh
+/usr/local/musa-5.2/bin/mcc --offload-arch=mp_10 \
+    -I/usr/local/musa-5.2/include -L/usr/local/musa/lib -lmusart \
+    -Wl,-rpath,/usr/local/musa/lib -o myprog myprog.mu
+```
+
+The `-I` makes the SDK's consistent headers win; `-L/-lmusart/-rpath` are the
+link path for the 1.5.4 runtime the resulting binary runs against. This is a
+host-compilation caveat only: host (non-`__MUSACC__`) C programs, such as
+`tests/musart-smoke.c`, include the 1.5.4 headers under `gcc` and compile fine
+because the `musa_surface_types.h` include is guarded by `#if defined(__MUSACC__)`.
+
 ## Vendor event-report logging warning (cosmetic)
 
 At every `mtgpu` load the kernel log may show:

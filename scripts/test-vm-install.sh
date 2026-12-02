@@ -24,7 +24,9 @@
 #   scripts/test-vm-install.sh --extract        # re-print the last run's report
 #
 # Env: COPR_PROJECT (default axogm/musa-mtt-s30), COPR_PROJECT_FALLBACK
-#      (default axogm/musa-fedora), VM_RAM, VM_VCPU, VM_DISK
+#      (default axogm/musa-fedora), VM_RAM, VM_VCPU, VM_DISK,
+#      MUSA_VM_LOCAL_RPM_DIR (seed the MUSA/mtgpu closure from local builds
+#      instead of the Copr edge; see the LOCAL_RPM_DIR comment below).
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,6 +35,15 @@ IMGDIR="$VMDIR/images"
 RUNDIR="$VMDIR/run"
 COPR_PROJECT="${COPR_PROJECT:-axogm/musa-mtt-s30}"
 COPR_PROJECT_FALLBACK="${COPR_PROJECT_FALLBACK:-axogm/musa-fedora}"
+# Optional: seed the rollout closure from a directory of locally-built RPMs
+# instead of fetching the MUSA/mtgpu packages from the Copr download edge.
+# This is a *fallback* for when the edge is unavailable or serving corrupt
+# artifacts (see docs/session-2026-12-01-vm-gate-corruption.md): it validates
+# installability, scriptlets and the DKMS build of the same sources built
+# locally, but it is NOT a check of the published artifacts — the report labels
+# it so the difference is never blurred. The Fedora base-OS closure still comes
+# from the Fedora mirrors, exactly as before.
+LOCAL_RPM_DIR="${MUSA_VM_LOCAL_RPM_DIR:-}"
 # Session-mode libvirt runs qemu as the invoking user, so the overlay under
 # $HOME is readable without touching $HOME permissions or qemu.conf; user-mode
 # ("slirp") networking still provides outbound access to the Copr mirrors.
@@ -46,7 +57,12 @@ if [[ "$LIBVIRT_URI" == "qemu:///session" ]]; then
 else VM_NET="network=default"; fi
 
 FEDORA_MAJOR=45
-VM_RAM="${VM_RAM:-2560}"
+# 2560 MiB was not enough: the guest's DKMS build of the mtgpu source runs
+# make -j(nproc) during the install scriptlet, and cc1 was repeatedly OOM-killed
+# (observed .vm/run/musa-vmtest-45-console.log: "Killed process ... (cc1)" /
+# "page allocation stall"), which left the module unbuilt for the new kernel and
+# flooded the console. 3584 MiB gives the toolchain room to finish the build.
+VM_RAM="${VM_RAM:-3584}"
 VM_VCPU="${VM_VCPU:-3}"
 VM_DISK="${VM_DISK:-20G}"
 KEEP=0
@@ -170,9 +186,19 @@ echo "cached rpm files: $(find "$RPMSTAGE" -name '*.rpm' | wc -l)"
 # dnf5's --qf does not append a newline per package unless asked, and repoquery
 # also lists the matching *.src.rpm that the guest never uses, so add \n and drop
 # the sources before comparing.
-want="$(dnf5 --refresh repoquery --latest-limit 1 \
-        --qf '%{name}-%{version}-%{release}.%{arch}\n' "${PKGS[@]}" \
-        2>>"$RUNDIR/rpmfetch.log" | grep -vE '\.src$' | sort -u || true)"
+if [[ -n "$LOCAL_RPM_DIR" ]]; then
+    # Seed the closure with the locally-built MUSA/mtgpu RPMs (overwriting any
+    # corrupt or missing file the edge left behind) and skip the Copr download
+    # for those packages entirely. The Fedora base-OS closure is already staged
+    # from a previous run; nothing here reaches the down artifact edge.
+    echo "LOCAL MODE: seeding closure from $LOCAL_RPM_DIR (Copr download skipped)"
+    cp -f "$LOCAL_RPM_DIR"/*.rpm "$RPMSTAGE"/
+    want=""
+else
+    want="$(dnf5 --refresh repoquery --latest-limit 1 \
+            --qf '%{name}-%{version}-%{release}.%{arch}\n' "${PKGS[@]}" \
+            </dev/null 2>>"$RUNDIR/rpmfetch.log" | grep -vE '\.src$' | sort -u || true)"
+fi
 missing=()
 while IFS= read -r n; do
     [[ -z "$n" ]] && continue
@@ -180,7 +206,11 @@ while IFS= read -r n; do
 done <<<"$want"
 
 if [[ -z "$want" ]]; then
-    echo "WARNING: metadata query returned nothing; reusing the staged closure"
+    if [[ -n "$LOCAL_RPM_DIR" ]]; then
+        echo "LOCAL MODE: using the seeded closure (Copr download skipped)"
+    else
+        echo "WARNING: metadata query returned nothing; reusing the staged closure"
+    fi
 elif ((${#missing[@]})); then
     echo "closure stale: ${#missing[@]} package(s) not staged: ${missing[*]}"
     # --arch pins the closure to the guest's architectures: without it dnf5 also
@@ -192,7 +222,7 @@ elif ((${#missing[@]})); then
         if dnf5 --refresh download --resolve --alldeps --destdir "$RPMSTAGE" \
                 --arch=x86_64 --arch=noarch --arch=i686 \
                 --setopt=max_parallel_downloads=10 --setopt=timeout=60 \
-                --setopt=retries=5 "${PKGS[@]}" >>"$RUNDIR/rpmfetch.log" 2>&1; then
+                --setopt=retries=5 "${PKGS[@]}" </dev/null >>"$RUNDIR/rpmfetch.log" 2>&1; then
             echo "closure complete on attempt $attempt"
             break
         fi
@@ -232,6 +262,14 @@ verify_stage_integrity() {
             rm -f "$f"
         fi
     done
+    if [[ -n "$LOCAL_RPM_DIR" ]]; then
+        # The staged MUSA/mtgpu packages are local builds: their bytes are not
+        # the published artifacts, so the published-checksum layer does not
+        # apply and the re-fetch layer must not run. Layer 1 has already proven
+        # every staged file is internally consistent.
+        echo "  LOCAL MODE: published-checksum + re-fetch layers skipped (local builds)"
+        return 0
+    fi
     # Layer 2: published checksums from either COPR project's fedora chroot.
     local repodata ok=1
     for proj in "$COPR_PROJECT" "$COPR_PROJECT_FALLBACK"; do
@@ -295,7 +333,7 @@ PYEOF
         if dnf5 --refresh download --resolve --alldeps --destdir "$RPMSTAGE" \
                 --arch=x86_64 --arch=noarch --arch=i686 \
                 --setopt=max_parallel_downloads=10 --setopt=timeout=60 \
-                --setopt=retries=5 "${PKGS[@]}" >>"$RUNDIR/rpmfetch.log" 2>&1; then
+                --setopt=retries=5 "${PKGS[@]}" </dev/null >>"$RUNDIR/rpmfetch.log" 2>&1; then
             local fail2=0
             for f in "$RPMSTAGE"/*.rpm; do
                 [[ -e "$f" ]] || continue
@@ -412,6 +450,18 @@ rpm -q --qf '%{name}-%{version}-%{release}.%{arch}\n' \
     kernel-core kernel-headers kernel-modules make gcc gcc-c++ dkms \
     elfutils-libs elfutils-libelf elfutils-libelf-devel openssl-libs openssl-devel \
     bison flex kmod patch gawk cpio file 2>&1 | sed 's/^/  /'
+# Keep zstd and libzstd in lockstep *before* the kernel transaction. Installing
+# kernel 7.3.6 pulls libzstd 1.6.0 as a dependency while the base image keeps the
+# older zstd CLI (1.5.7-6); the CLI performs an exact compile-time/runtime
+# library-version check ("Error : incorrect library version (expecting : X ;
+# actual : Y )"), so the new kernel package's %post dracut cannot compress its
+# initramfs ("Creation of /boot/initramfs-7.3.6-*.img failed"). Upgrading both to
+# the media's matching build first keeps them in lockstep, so the kernel
+# transaction's dracut step succeeds. `dnf install` is a no-op on an
+# already-installed package, so `upgrade` is what moves the CLI up.
+dnf -y upgrade zstd libzstd >/tmp/zstd.log 2>&1 || \
+    echo "  NOTE  zstd/libzstd lockstep upgrade returned non-zero (see /tmp/zstd.log)"
+rpm -q zstd libzstd 2>&1 | sed 's/^/  /'
 dnf -y install \
     kernel kernel-devel kernel-devel-matched kernel-headers gcc make dkms elfutils-libelf-devel \
     >/tmp/kd.log 2>&1
@@ -458,17 +508,31 @@ echo "--- dkms ---"
 dkms status || echo "dkms status rc=$?"
 
 echo "--- module build (packaged source, guest kernel) ---"
+# This is a counted check. The package's %post runs "dkms add/build/install"
+# for the running kernel; if that build succeeded there is a mtgpu.ko under
+# /var/lib/dkms. If not (e.g. a constrained-RAM guest OOM-killed cc1 mid-build
+# -- the conftest probe fan-out -- as seen before release 21), retry explicitly
+# for the newest kernel-devel tree and report the real result. Either way the
+# gate only reports PASS when a loadable module actually exists, so a claimed
+# build success always has artifact evidence.
 ko=$(find /var/lib/dkms/mtgpu -name 'mtgpu.ko*' 2>/dev/null | head -1)
+if [[ -z "$ko" ]]; then
+    note "no mtgpu.ko from the DKMS scriptlet; retrying an explicit build"
+    dnf -y -q install gcc make elfutils-libelf-devel >/dev/null 2>&1 || true
+    kv=$(ls /usr/src/kernels 2>/dev/null | sort -V | tail -1)
+    dkms add -m mtgpu -v 3.1.0 2>/dev/null || true
+    dkms build -m mtgpu -v 3.1.0 -k "$kv" >/tmp/dkmsbuild.log 2>&1 || true
+    ko=$(find /var/lib/dkms/mtgpu -name 'mtgpu.ko*' 2>/dev/null | head -1)
+fi
 if [[ -n "$ko" ]]; then
-    echo "  module: $ko ($(stat -c%s "$ko") bytes)"
+    echo "  PASS  mtgpu.ko built: $ko ($(stat -c%s "$ko") bytes)"
     modinfo -F vermagic "$ko" 2>/dev/null | sed 's/^/  vermagic: /'
     echo "  pci aliases: $(modinfo -F alias "$ko" 2>/dev/null | grep -c 'pci:v00001ED5')"
+    pass=$((pass+1))
 else
-    note "no mtgpu.ko produced by the DKMS scriptlet; trying an explicit build"
-    dnf -y -q install gcc make elfutils-libelf-devel >/dev/null 2>&1 || true
-    kv=$(ls /usr/src/kernels | tail -1)
-    dkms add -m mtgpu -v 3.1.0 2>/dev/null || true
-    dkms build -m mtgpu -v 3.1.0 -k "$kv" && echo "  explicit dkms build OK for $kv" || echo "  explicit dkms build FAILED for $kv"
+    echo "  FAIL  no mtgpu.ko produced by the DKMS build of the packaged source"
+    tail -20 /tmp/dkmsbuild.log 2>/dev/null | sed 's/^/    /'
+    fail=$((fail+1))
 fi
 
 echo "--- units / config ---"
@@ -495,7 +559,23 @@ int main(){float h[4]={1,2,3,4};float *a,*b,*c;
  musaMemcpy(h,c,16,musaMemcpyDeviceToHost);musaFree(a);musaFree(b);musaFree(c);
  return h[0]==2.0f?0:1;}
 MU
-if /usr/local/musa-5.2/bin/mcc --offload-arch=mp_10 -o /tmp/t /tmp/t.mu >/tmp/mcc.log 2>&1; then
+# mcc must be told where the SDK headers live. The MUSA 5.2 compiler
+# hardcodes /usr/local/musa (the validated 1.5.4 runtime prefix) as a detected
+# "MUSA installation" and searches its include/ *ahead of* its own SDK
+# include/. The 1.5.4 runtime prefix is runtime-only: its musa_runtime.h
+# includes musa_surface_types.h, which the 1.5.4 payload never shipped (it
+# still has the old surface_types.h name). A bare
+#   mcc --offload-arch=mp_10 ...
+# therefore fails with "'musa_surface_types.h' file not found". Passing
+# -I/usr/local/musa-5.2/include is the documented, project-wide invocation
+# (scripts/verify-musa.sh, scripts/test-container-install.sh,
+# tests/cuda-compat/container-test.sh all use it) and makes the self-consistent
+# SDK headers win. -L/-lmusart/-rpath are the matching link path for the 1.5.4
+# runtime the built binary must run against.
+if /usr/local/musa-5.2/bin/mcc --offload-arch=mp_10 \
+        -I/usr/local/musa-5.2/include -L/usr/local/musa/lib -lmusart \
+        -Wl,-rpath,/usr/local/musa/lib \
+        -o /tmp/t /tmp/t.mu >/tmp/mcc.log 2>&1; then
     echo "  PASS  mcc built an mp_10 binary"; pass=$((pass+1))
     file /tmp/t | sed 's/^/    /'
 else
@@ -575,6 +655,28 @@ power_state:
   timeout: 120
 EOF
 
+# virt-install's own --cloud-init seed is racy under qemu:///session: it builds
+# the NoCloud ISO and then immediately unlinks it right after creating the domain
+# (observed in ~/.cache/virt-manager/virt-install.log: xorrisofs builds
+# virtinst-*-cloudinit.iso, then "installer:423 Removing ...cloudinit.iso"
+# before qemu ever opens it). When qemu loses that race the guest boots with an
+# empty second cdrom, cloud-init finds no datasource and silently applies
+# nothing -- the hostname stays "localhost", the validate script never runs, and
+# the gate hangs until the 2700 s timeout. Build the NoCloud seed ourselves and
+# attach it as a plain read-only cdrom (same "-V cidata" volume label virt-install
+# uses internally) so the datasource is deterministic.
+SEEDDIR="$RUNDIR/${VM_NAME}-seed"
+SEED_ISO="$RUNDIR/${VM_NAME}-seed.iso"
+rm -rf "$SEEDDIR"; mkdir -p "$SEEDDIR"
+cp "$USERDATA" "$SEEDDIR/user-data"
+cat > "$SEEDDIR/meta-data" <<EOF
+instance-id: ${VM_NAME}-$(date +%s)
+local-hostname: musa-vmtest
+EOF
+rm -f "$SEED_ISO"
+xorrisofs -o "$SEED_ISO" -J -input-charset utf8 -rational-rock -V cidata "$SEEDDIR" >/dev/null
+echo "seed iso: $SEED_ISO ($(stat -c %s "$SEED_ISO") bytes)"
+
 # ------------------------------------------------------------- (re)create VM --
 marker "VM create"
 if virsh -c "$LIBVIRT_URI" dominfo "$VM_NAME" >/dev/null 2>&1; then
@@ -605,11 +707,12 @@ VCMD=(virt-install
     --cpu host-passthrough
     --disk "path=$OVERLAY,format=qcow2,bus=virtio"
     --disk "path=$ISO,device=cdrom,readonly=on"
+    --disk "path=$SEED_ISO,device=cdrom,readonly=on"
     --osinfo fedora-unknown
     --network "$VM_NET,model=virtio"
     --graphics none
     --console pty,target_type=serial
-    --cloud-init "user-data=$USERDATA"
+    --autoconsole text
     --import
     --wait -1)
 timeout 2700 unbuffer "${VCMD[@]}" > "$CONSOLE_LOG" 2>&1
@@ -623,6 +726,11 @@ extract_report "$CONSOLE_LOG" | tee "$REPORT" || true
 
 status=$(awk -F= '/^status=/{gsub(/\r/,"");print $2}' "$REPORT" 2>/dev/null | tail -1)
 echo
+if [[ -n "$LOCAL_RPM_DIR" ]]; then
+    echo "PACKAGE_SOURCE: LOCAL_BUILD ($LOCAL_RPM_DIR) — installability only, not published-artifact verification"
+else
+    echo "PACKAGE_SOURCE: COPR_PUBLISHED"
+fi
 if [[ "$status" == "PASS" ]]; then
     echo "TEST_VM_INSTALL_STATUS: SUCCESS"
 else

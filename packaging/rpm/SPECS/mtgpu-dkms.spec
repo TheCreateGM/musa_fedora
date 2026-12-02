@@ -12,7 +12,7 @@
 
 Name:           mtgpu-dkms
 Version:        3.1.0
-Release:        20%{?dist}
+Release:        21%{?dist}
 Summary:        DKMS kernel driver source for Moore Threads GPUs (mtgpu)
 
 License:        GPL-2.0-only
@@ -227,6 +227,20 @@ fi
 depmod -a >/dev/null 2>&1 || :
 
 %changelog
+* Wed Dec 02 2026 MUSA Fedora Team <musa@fedoraproject.org> - 3.1.0-21
+- Bound the driver's kernel-feature probe concurrency. The vendor conftest
+  script launched every header/symbol/type/field/text probe as an unbounded
+  background job ("{ ...; } &") and waited only at the very end, so a single
+  run forked every gcc/cc1 at once. On a build host with a few GiB of RAM --
+  and in the clean-install VM gate -- the kernel OOM-killer reaped cc1
+  mid-probe ("Out of memory: Killed process ... (cc1)", task_memcg
+  /system.slice/cloud-init-main.service) and the module failed to build, so no
+  mtgpu.ko was produced. New conftest_throttle keeps at most CONFTEST_MAX_JOBS
+  (default 4, overridable) probes in flight; each probe is still evaluated and
+  writes the same macro under the same lock. The probe set is unchanged, but
+  completion order remains nondeterministic, so the generated header is not
+  claimed to be byte-identical between runs. Evidence:
+  .vm/run/musa-vmtest-45-console.log; docs/driver-porting.md.
 * Mon Nov 30 2026 MUSA Fedora Team <musa@fedoraproject.org> - 3.1.0-20
 - Fix the vendor XID record file in the driver itself with mt-root-path
   (inc/common/mt-root-path.h, src/common/mt-root-path.c). At module init, in

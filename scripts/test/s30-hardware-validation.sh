@@ -61,12 +61,11 @@ if [[ -z "$LOG_DIR" ]]; then
     LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/musa-s30-validation.XXXXXX")"
 fi
 mkdir -p "$LOG_DIR"
-LOG="$LOG_DIR/validation.log"
+# The caller records the log directory and can redirect the ladder output.
 
 PASS_COUNT=0
 FAIL_COUNT=0
 BLOCK_COUNT=0
-FAULT_SEEN=""
 
 FAULT_RE='BUG: kernel NULL pointer dereference|Oops:|general protection fault|kernel BUG at|invalid opcode|Missing ENDBR|Call Trace:'
 
@@ -76,8 +75,6 @@ fail() { printf '  FAIL  %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 block() { printf '  BLOCK %s\n' "$*"; BLOCK_COUNT=$((BLOCK_COUNT + 1)); }
 note() { printf '        %s\n' "$*"; }
 
-log() { printf '%s\n' "$*" | tee -a "$LOG" >/dev/null; }
-
 # --- journal fault helper -------------------------------------------------
 
 journal_faults() {
@@ -85,11 +82,15 @@ journal_faults() {
 }
 
 check_no_fault() {
-    # Returns 0 (clean) or 1 (fault seen). A fault stops the ladder.
-    local new
-    new="$(journal_faults | tail -40)"
+    # Fail only for faults that appeared after this validation run's baseline.
+    local current new
+    current="$(journal_faults)"
+    if [[ -n "$BASE_FAULTS" ]]; then
+        new="$(grep -Fvx -f <(printf '%s\n' "$BASE_FAULTS") <<<"$current" | tail -40 || true)"
+    else
+        new="$(tail -40 <<<"$current")"
+    fi
     if [[ -n "$new" ]]; then
-        FAULT_SEEN="$new"
         printf '  FAIL  kernel fault detected in the journal:\n'
         printf '%s\n' "$new" | sed 's/^/        /'
         return 1

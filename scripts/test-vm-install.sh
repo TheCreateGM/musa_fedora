@@ -192,7 +192,18 @@ if [[ -n "$LOCAL_RPM_DIR" ]]; then
     # for those packages entirely. The Fedora base-OS closure is already staged
     # from a previous run; nothing here reaches the down artifact edge.
     echo "LOCAL MODE: seeding closure from $LOCAL_RPM_DIR (Copr download skipped)"
+    # Local mode must test the caller's package set, not a mixture with stale
+    # MUSA/mtgpu RPMs left by an earlier run. Keep the Fedora base closure.
+    find "$RPMSTAGE" -maxdepth 1 -type f \
+        \( -name 'musa*.rpm' -o -name 'mtgpu*.rpm' \) -delete
     cp -f "$LOCAL_RPM_DIR"/*.rpm "$RPMSTAGE"/
+    for required in mtgpu-dkms mtgpu-firmware musa-runtime musa-runtime-va \
+                    musa-sdk musa-toolkit musa-cuda-compat; do
+        compgen -G "$RPMSTAGE/$required-*.rpm" >/dev/null || {
+            echo "ERROR: LOCAL_RPM_DIR lacks required package $required" >&2
+            exit 1
+        }
+    done
     want=""
 else
     want="$(dnf5 --refresh repoquery --latest-limit 1 \
@@ -250,7 +261,7 @@ fi
 # always mandatory and is what would have caught the 2026-12-01 corruption.
 verify_stage_integrity() {
     local bad=()
-    local f base sha
+    local f base
     echo "verifying staged closure integrity"
     # Layer 1: rpm -K --nosignature still verifies header-against-payload digests.
     # Output form: '<file>: digests OK' on success, NOT OK on corruption.
@@ -268,6 +279,10 @@ verify_stage_integrity() {
         # apply and the re-fetch layer must not run. Layer 1 has already proven
         # every staged file is internally consistent.
         echo "  LOCAL MODE: published-checksum + re-fetch layers skipped (local builds)"
+        if ((${#bad[@]})); then
+            echo "ERROR: local MUSA/mtgpu payload(s) failed digest verification: ${bad[*]}" >&2
+            return 1
+        fi
         return 0
     fi
     # Layer 2: published checksums from either COPR project's fedora chroot.
@@ -699,6 +714,8 @@ set +e
 # serial console; without one it refuses ("Cannot run interactive console
 # without a controlling TTY"). Its output keeps the guest's CRLF line ends,
 # which extract_report() normalises.
+# libvirt expects each comma-separated option group as one argument.
+# shellcheck disable=SC2054
 VCMD=(virt-install
     --connect "$LIBVIRT_URI"
     --name "$VM_NAME"
@@ -709,7 +726,7 @@ VCMD=(virt-install
     --disk "path=$ISO,device=cdrom,readonly=on"
     --disk "path=$SEED_ISO,device=cdrom,readonly=on"
     --osinfo fedora-unknown
-    --network "$VM_NET,model=virtio"
+    --network "${VM_NET},model=virtio"
     --graphics none
     --console pty,target_type=serial
     --autoconsole text

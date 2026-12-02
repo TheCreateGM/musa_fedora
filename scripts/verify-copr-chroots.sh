@@ -34,7 +34,7 @@ EXPECTED=(
     "musa-toolkit:3.1.0-6"
     "mtgpu-dkms:3.1.0-21"
     "mtgpu-firmware:3.1.0-5"
-    "musa-cuda-compat:1.0.0-3"
+    "musa-cuda-compat:1.0.0-4"
 )
 
 INCLUDE_SRC=0
@@ -120,7 +120,7 @@ PY
     if [[ -s "$proj_json" ]]; then
         api_chroots="$(python3 -c 'import json,sys; print(" ".join(sorted((json.load(open(sys.argv[1])).get("chroot_repos") or {}).keys())))' "$proj_json" 2>/dev/null)"
         if [[ -n "$api_chroots" ]]; then
-            map_chroots="$(printf '%s\n' ${CHROOTS[$proj]} | sort | tr '\n' ' ' | sed 's/ *$//')"
+            map_chroots="$(printf '%s\n' "${CHROOTS[$proj]}" | sort | tr '\n' ' ' | sed 's/ *$//')"
             if [[ "$api_chroots" == "$map_chroots" ]]; then
                 ok "chroot map matches the $(wc -w <<<"$api_chroots") enabled chroots for $proj"
             else
@@ -141,7 +141,7 @@ PY
         qf='%{name}-%{version}-%{release}.%{arch}\n'
         # dnf5 prints repoquery records space separated on a single line, so
         # split on whitespace before filtering the source RPMs out.
-        out="$(dnf --repofrompath=coprchk,$base --setopt=cachedir="$CACHE_ROOT/$chroot" \
+        out="$(dnf --repofrompath="coprchk,$base" --setopt=cachedir="$CACHE_ROOT/$chroot" \
                --repo=coprchk -q repoquery --qf "$qf" 'musa*' 'mtgpu*' 2>/dev/null \
                | tr ' ' '\n' | sed '/^$/d')"
         if [[ $INCLUDE_SRC -eq 0 ]]; then

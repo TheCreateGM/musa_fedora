@@ -5,7 +5,7 @@
 
 Name:           musa-cuda-compat
 Version:        1.0.0
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        CUDA source compatibility layer for the MUSA runtime (MTT S30)
 
 License:        MIT
@@ -143,6 +143,15 @@ install -d %{buildroot}%{_mandir}/man1
 %{_mandir}/man1/musa-cuda-compat.1.gz
 
 %changelog
+* Wed Dec 02 2026 MUSA Fedora Team <musa@fedoraproject.org> - 1.0.0-4
+- Build the libcuda/libcudart jump shims from the committed assembly and C
+  sources in every target chroot.  The source-staging helper previously copied
+  the maintainer's working tree wholesale, so an existing in-tree `make` could
+  put host-built libcuda.so.1/libcudart.so.11.0 and Python __pycache__ files
+  into the SRPM and let make treat them as up to date instead of rebuilding.
+  Stage source files only and fail the helper if those artifacts ever appear
+  in the archive again.
+
 * Mon Nov 30 2026 MUSA Fedora Team <musa@fedoraproject.org> - 1.0.0-3
 - Fix a hard crash in CUDA 13 clients (observed as every `ollama` runner
   dying with SIGSEGV right after "discovering available GPUs"). MUSA 1.5.4's

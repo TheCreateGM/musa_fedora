@@ -18,14 +18,25 @@ VERSION="${VERSION:-1.0.0}"
 NAME="musa-cuda-compat-$VERSION"
 
 mkdir -p "$OUT_DIR"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/musa-cuda-compat-sources.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
 
-mkdir -p "$WORK/$NAME"
-cp -a "$SRC"/. "$WORK/$NAME"/
-# Drop editor/backup noise but keep generated tables and shims.
-find "$WORK/$NAME" -name '*.orig' -o -name '*~' | xargs -r rm -f
+# Stage source files only. Local shim builds (libcuda/libcudart), Python
+# bytecode, and generated top-level files from an in-tree `make regen` must not
+# leak into the SRPM: %build has to compile the shims from src/ in the target
+# chroot, not silently package a developer host's binaries.
+(
+    cd "$SRC"
+    find . -type f \
+        ! -name '*.o' ! -name '*.so' ! -name '*.so.*' ! -name '*.pyc' \
+        ! -name '*.orig' ! -name '*~' \
+        ! -path './__pycache__/*' ! -path '*/__pycache__/*' \
+        ! -path './.git/*' -print0
+) | tar -C "$SRC" --null --files-from=- --owner=0 --group=0 --numeric-owner \
+        --transform="s,^\.,$NAME," -czf "$OUT_DIR/$NAME.tar.gz"
 
-tar -C "$WORK" --owner=0 --group=0 --numeric-owner -czf "$OUT_DIR/$NAME.tar.gz" "$NAME"
+# The source archive must make %build compile the shims from assembly/C.
+if tar -tzf "$OUT_DIR/$NAME.tar.gz" | grep -Eq '/(libcuda\.so|libcudart\.so|__pycache__)' ; then
+    echo "ERROR: host build artifacts leaked into $OUT_DIR/$NAME.tar.gz" >&2
+    exit 1
+fi
 echo "wrote $OUT_DIR/$NAME.tar.gz"
 sha256sum "$OUT_DIR/$NAME.tar.gz"

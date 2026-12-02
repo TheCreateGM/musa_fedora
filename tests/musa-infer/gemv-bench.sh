@@ -24,9 +24,7 @@ ROWS="${1:-5632}"
 COLS="${2:-2048}"
 ITERS="${3:-100}"
 
-for tool in "$MCC"; do
-    [[ -x "$tool" ]] || { echo "GEMV_BENCH_STATUS: FAIL (missing $tool)" >&2; exit 2; }
-done
+[[ -x "$MCC" ]] || { echo "GEMV_BENCH_STATUS: FAIL (missing $MCC)" >&2; exit 2; }
 [[ -d "$COMPAT_INCLUDE" ]] || { echo "GEMV_BENCH_STATUS: FAIL (missing $COMPAT_INCLUDE)" >&2; exit 2; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/musa-gemv-bench.XXXXXX")"

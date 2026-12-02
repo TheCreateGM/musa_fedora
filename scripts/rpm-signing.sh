@@ -34,7 +34,10 @@ VERIFY_TMP=""
 
 # gpg-agent needs a tty for its pinentry; point it at the current one when
 # the script runs interactively.
-[[ -t 0 ]] && export GPG_TTY="$(tty)"
+if [[ -t 0 ]]; then
+    GPG_TTY="$(tty)"
+    export GPG_TTY
+fi
 
 usage() {
     cat <<'EOF'

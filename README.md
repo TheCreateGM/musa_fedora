@@ -41,6 +41,23 @@ For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
 
+### Updates — 2026-12-02 (CUDA compat source isolation + full reverify)
+
+- `musa-cuda-compat` is now `1.0.0-4`. Its source staging no longer copies
+  host-built shim `.so` files or Python bytecode into the SRPM; the target
+  chroot must compile the jump shims from `src/*.S` and the C overrides. The
+  exact locally built RPM passed `rpm -K` and the full live-S30 CUDA suite
+  **17/0/0**.
+- COPR builds **11419912** and **11419914** succeeded in all five configured
+  chroots; `verify-copr-chroots.sh` reports **24/24** with the new expected
+  version. A Fedora 45 clean-install VM gate using the staged local RPM set
+  (including `1.0.0-4`) passed **5/0**. This is local-build installability
+  evidence; COPR RPM downloads remain upstream-blocked with HTTP 500.
+- ShellCheck errors/warnings found in the maintained scripts were fixed, and
+  the hardware validation ladder now compares against a baseline journal so
+  old faults are not attributed to the current run. Details:
+  [compatibility](docs/compatibility.md#2026-12-02--cuda-compat-source-isolation-and-current-maintenance-reverify).
+
 ### Updates — 2026-12-01 (fault-reproducer soak: 26 400 CDM runs, 0 faults)
 
 - **`scripts/s30-soak-repro.sh` implements the root-cause doc's step 1** — a
@@ -565,6 +582,8 @@ install`, DKMS rebuilt the module for the running kernel
 [hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md)),
 `mtgpu-firmware` 3.1.0-5, `musa-runtime` 1.5.4-8, `musa-runtime-va` 1.5.4-8,
 `musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6 and `musa-cuda-compat` 1.0.0-3.
+  The current published compat package is `1.0.0-4`; the host package above
+  remains the previously installed and hardware-validated version.
 The 16 KiB system/SVM heap-page fix of 3.1.0-15 and the objtool fallback of
 3.1.0-16 are carried in 3.1.0-20 as well. RPM signatures: the rotated key
 `BFAB85E6884C116DAA985DF0C2B44B18E3841DC2` is in the system RPM keyring
@@ -606,7 +625,7 @@ hardware runs.
 | MUSA driver-API SONAME hygiene | **fixed 2026-11-26** | unowned 5.2.0 `/usr/lib64/libmusa.so.1` quarantined; `verify-musa.sh` now guards against a re-introduction |
 | Headless Vulkan | **verified, limited** | S30 device/queue, buffer allocation, and host-visible memory map passed; no rendering test |
 | Moore Threads OpenCL | **unavailable** | No MT ICD in the default loader; archived 2.1.1 ICD compute probe caused a kernel Oops (do not use) |
-| Copr publication | **verified 2026-11-30** | both projects publish the current set (dkms 3.1.0-20, firmware 3.1.0-5, runtime family 1.5.4-8, sdk 5.2.0-7, toolkit 3.1.0-6, cuda-compat 1.0.0-3) across fedora-43/44/45/rawhide/eln x86_64; `scripts/verify-copr-chroots.sh` reports **24/24**; the -20 builds are `axogm/musa-fedora` **11408418** and `axogm/musa-mtt-s30` **11408426**, both succeeded in all five chroots; the never-built legacy entries `libmusa`/`libdrm-mtgpu` were removed from `musa-fedora` (specs archived in musa-data); build success does not qualify driver loading — see [hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md) |
+| Copr publication | **verified 2026-11-30** | both projects publish the current set (dkms 3.1.0-20, firmware 3.1.0-5, runtime family 1.5.4-8, sdk 5.2.0-7, toolkit 3.1.0-6, cuda-compat 1.0.0-4) across fedora-43/44/45/rawhide/eln x86_64; `scripts/verify-copr-chroots.sh` reports **24/24**; the -20 builds are `axogm/musa-fedora` **11408418** and `axogm/musa-mtt-s30` **11408426**, both succeeded in all five chroots; the never-built legacy entries `libmusa`/`libdrm-mtgpu` were removed from `musa-fedora` (specs archived in musa-data); build success does not qualify driver loading — see [hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md) |
 | XID record-file fix (`mt-root-path`) | **verified 2026-11-30** | 3.1.0-20 captured the real root at module init (`sb_dev=0x26`); `xid_records` written at boot; the four `-ENOENT` failure lines absent from the 1385-line kernel log; root cause and proof: [root-cause-mtgpu-xid-initramfs-2026-11-27](docs/root-cause-mtgpu-xid-initramfs-2026-11-27.md) |
 | Driver rebuild from source | **verified 2026-11-23** | `scripts/build-kernel-driver.sh` rebuilds `mtgpu` for `7.3.4-300.fc45.x86_64`; vermagic matches and the module aliases equal the installed module's |
 | Fedora 45 container + GPU test (2026-11-25 set) | **verified** | all seven RPMs installed in a throwaway Fedora 45 container with scriptlets disabled; `musaInfo`, vendor `muMemcpyTest` (1 GiB), `musart-smoke`, and an `mcc` `mp_10` vector-add ran on the S30: `13 passed, 0 failed` |

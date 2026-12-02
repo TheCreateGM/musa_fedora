@@ -239,14 +239,12 @@ log "no kernel fault in this boot before load"
 
 hdr "preflight: firmware and runtime"
 FW_SRC="$INSTALLED_ROOT/usr/lib/firmware/mthreads"
-FW_MOUNTED=0
 if [[ -d "$FW_SRC" ]]; then
     if [[ -d /lib/firmware/mthreads ]] && [[ -n "$(ls -A /lib/firmware/mthreads 2>/dev/null)" ]]; then
         log "host /lib/firmware/mthreads already populated; using it"
     else
         [[ -d /lib/firmware/mthreads ]] || CREATED_FW_DIR=1
         mount_bind "$FW_SRC" /lib/firmware/mthreads || exit 2
-        FW_MOUNTED=1
     fi
 else
     log "WARNING: $FW_SRC not found; the module may fail to load firmware"
@@ -365,7 +363,11 @@ elif ((DESKTOP_WAS_ACTIVE)); then
 else
     log "DESKTOP_STATUS: NOT_APPLICABLE (no GNOME session detected before load)"
 fi
-log "MODULE_LEFT_LOADED: yes (no rmmod/unbind; reboot to return to the unbound live state)"
+if ((LOADED)); then
+    log "MODULE_LEFT_LOADED: yes (no rmmod/unbind; reboot to return to the unbound live state)"
+else
+    log "MODULE_LEFT_LOADED: no"
+fi
 check_no_fault "final" || exit 3
 
 hdr "done $(date -u +%FT%TZ) overall rc=$rc_total"

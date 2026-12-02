@@ -157,7 +157,7 @@ re-ran the affected gates. Full record:
   mode. The installed package set is `mtgpu-dkms-3.1.0-21`,
   `mtgpu-firmware-3.1.0-5`, `musa-runtime-1.5.4-8`,
   `musa-runtime-va-1.5.4-8`, `musa-sdk-5.2.0-7`,
-  `musa-toolkit-3.1.0-6`, and `musa-cuda-compat-1.0.0-3`.
+  `musa-toolkit-3.1.0-6`, and `musa-cuda-compat-1.0.0-4`.
 - Release 21 bounds the vendor kernel feature probe to four concurrent
   compiler jobs by default. An isolated 2560 MiB Fedora 45 A/B run showed the
   unbounded variant suffering repeated `cc1` OOM kills while the throttled
@@ -189,3 +189,40 @@ re-ran the affected gates. Full record:
   CUDA-compat API coverage, headless Vulkan, and the tested MUSA inference
   path. Moore Threads OpenCL, display rendering by the S30, and unqualified
   framework support are not claimed.
+
+## 2026-12-02 — CUDA compat source isolation and current maintenance reverify
+
+- `musa-cuda-compat` was re-released as `1.0.0-4` after a source-staging audit
+  found that `create-cuda-compat-sources.sh` copied the maintainer's working
+  tree directly. An in-tree test build could therefore place host-built
+  `libcuda.so.1`, `libcudart.so.11.0`, and Python bytecode in the SRPM; the
+  target `%build` could then treat those files as current instead of compiling
+  the shims for the target chroot. The helper now stages source files only and
+  fails if those artifacts appear in the archive.
+- The release-4 SRPM and binary RPM were built locally. The build log proves
+  that both shims were rebuilt from `src/*.S` and `src/*_overrides.c`; the
+  resulting RPM passed `rpm -K --nosignature` (`digests OK`). The exact RPM
+  payload, extracted without installing over the host package, passed the full
+  S30 CUDA compatibility suite **17 passed / 0 failed / 0 skipped**, including
+  vector add, streams, FP16, driver API, CMake discovery, `musify-text`, and
+  the CUDA-13 export-table ABI regression test.
+- COPR builds `11419912` (`axogm/musa-fedora`) and `11419914`
+  (`axogm/musa-mtt-s30`) succeeded for all five configured chroots
+  (`fedora-43/44/45/eln/rawhide-x86_64`). The live chroot/artifact/version
+  audit then passed **24/24** with `musa-cuda-compat` expected at `1.0.0-4`.
+- VM-first regression: a Fedora 45 guest clean-install gate using a staged set
+  containing the locally built `1.0.0-4` RPM passed **5/0**, including the
+  real package scriptlets, DKMS build, and in-guest `mp_10` compile check.
+  This is explicitly **local-build installability evidence**. It is not a
+  verification of downloaded COPR artifacts: the COPR edge still returned
+  HTTP 500 for a direct `1.0.0-4` RPM fetch during this session.
+- Harness maintenance removed the ShellCheck errors/warnings in the maintained
+  scripts. The fixes include the single-compiler check in `gemv-bench.sh`, a
+  correctly quoted VM network argument, removal of dead state, safer source
+  staging, and baseline-relative fault detection in
+  `s30-hardware-validation.sh` so old journal entries are not misattributed to
+  the current test. The remaining ShellCheck findings are informational only.
+- A CUDA compatibility run on the live MTT S30 completed without a new kernel
+  fault after the test. Existing journal history is preserved; no claim is
+  made that the old faults were erased or that the intermittent firmware fault
+  has a proven initiating component.

@@ -29,6 +29,8 @@ depends() {
 }
 
 install() {
+    # moddir is supplied by dracut's module-setup.sh runtime.
+    # shellcheck disable=SC2154
     inst_simple "$moddir/mtgpulog.sh" /usr/libexec/mtgpulog
     inst_hook pre-pivot 50 "$moddir/mtgpulog.sh"
     inst_multiple mkdir mount || :

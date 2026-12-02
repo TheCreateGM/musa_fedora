@@ -311,7 +311,7 @@ done
 hdr "8. MUSA runtime discovery"
 if [[ -f "$ROOT/scripts/musa-env.sh" ]]; then
     # shellcheck disable=SC1091
-    source "$ROOT/scripts/musa-env.sh" >/dev/null 2>&1 || warn_reset=1
+    source "$ROOT/scripts/musa-env.sh" >/dev/null 2>&1 || wrn "could not source scripts/musa-env.sh"
 fi
 if command -v musaInfo >/dev/null 2>&1; then
     log "  musaInfo: $(command -v musaInfo)"

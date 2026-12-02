@@ -1,5 +1,14 @@
 # Feature boundary and limitations
 
+> **Maintenance note (2026-12-02):** `mtgpu-dkms` `3.1.0-21` is installed on
+> the validation host; the currently published `musa-cuda-compat` is `1.0.0-4`
+> (the host retains its previously validated `1.0.0-3` payload). The local-build
+> Fedora 45 VM clean-install gate passed **5/0**, and live CUDA compat passed
+> **17/0/0**. COPR's API and repository metadata pass **24/24**, but its RPM
+> download edge still returns HTTP 500, so published-artifact installation is
+> not claimed. See
+> [compatibility](compatibility.md#2026-12-02--cuda-compat-source-isolation-and-current-maintenance-reverify).
+
 This page states what has actually been exercised on the MTT S30 under this
 project and what has not. The latest live evidence is
 [hardware validation 2026-11-30](hardware-validation-2026-11-30.md) — the
@@ -26,7 +35,7 @@ until the fault source and safe recovery path are understood. Installed stack:
 
 | Package | Version |
 |---|---|
-| `mtgpu-dkms` | 3.1.0-20 (`mt-root-path` real-root capture, [record](hardware-validation-2026-11-30.md)) |
+| `mtgpu-dkms` | 3.1.0-21 (carries the `mt-root-path` real-root capture, [record](hardware-validation-2026-11-30.md)) |
 | `mtgpu-firmware` | 3.1.0-5 |
 | `musa-runtime` | 1.5.4-8 |
 | `musa-runtime-va` | 1.5.4-8 |
@@ -167,10 +176,12 @@ Refresh memory and kernel-log evidence after a clean boot. The 2026-11-30
 session 3 audit withheld all GPU workload tests because these errors are
 current.
 
-A clean VM-first package installation test is also not available yet: QEMU/KVM
-and rootless Podman exist, but no VM/guest image was found and libvirt tooling
-is incomplete. The 2026-11-30 session 2 systemd boot-check result remains
-historical; the service is currently `not-found` in the inspected system.
+The VM-first package installation gate is now implemented and has passed with
+locally built RPMs (Fedora 45, real scriptlets and DKMS build, **5/0**). It
+validates installability and the packaged sources; it does not validate GPU
+execution, and it is not a substitute for downloading and verifying the COPR
+artifacts. The 2026-11-30 session 2 systemd boot-check result remains
+historical; the service was `not-found` in the inspected system.
 After a safe recovery and isolation plan, outstanding feature work includes
 OpenGL, `torch_musa`/other frameworks, the driver/library defects blocking
 hardware video decode (see

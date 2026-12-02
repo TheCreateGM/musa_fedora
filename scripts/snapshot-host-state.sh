@@ -13,6 +13,8 @@
 # Default destination: <musa-data>/host-backups/pre-<label>-<YYYYmmdd-HHMMSS>
 # The backup root can be overridden with MUSA_BACKUP_ROOT.
 set -uo pipefail
+# The write() helper intentionally accepts complete shell command strings.
+# shellcheck disable=SC2016
 
 LABEL="host-state"
 DEST=""
@@ -38,8 +40,8 @@ DEST="$(cd "$DEST" && pwd)"
 echo "Snapshot directory: $DEST"
 
 write() { # write <file> <shell-snippet>
-    local out="$1"; shift
-    { eval "$@" ; } >"$DEST/$out" 2>&1 || true
+    local out="$1" cmd="$2"
+    bash -c "$cmd" >"$DEST/$out" 2>&1 || true
 }
 
 # --- kernel / boot -------------------------------------------------------

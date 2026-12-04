@@ -259,6 +259,41 @@ else
     sed 's/^/        /' "$WORK/export-table.build" | head -10
 fi
 
+note "== CUDA 13 runtime discovery (clean-failure gate) =="
+# The export-table probe above tests the ABI contract with a synthetic client.
+# This gate loads the host's real CUDA 13 libcudart (from the vendor bundle or
+# CUDA13_RT) and calls cudaGetDeviceCount through the compat shims. Since
+# 1.0.0-3 the export-table override turns MUSA's MUPTI-shaped table into
+# CUDA_ERROR_NOT_SUPPORTED, so a CUDA 13 client must fail cleanly instead of
+# taking SIGSEGV. Any clean CUDA return code passes; only a crash fails.
+CUDA13_DIR="${CUDA13_RT:-}"
+if [[ -z "$CUDA13_DIR" ]]; then
+    for d in /usr/lib/ollama/cuda_v13 /usr/local/cuda-13*/targets/x86_64-linux/lib /usr/local/cuda-13*/lib64; do
+        compgen -G "$d/libcudart.so.13*" >/dev/null 2>&1 || continue
+        CUDA13_DIR="$d"; break
+    done
+fi
+if [[ -n "$CUDA13_DIR" ]] && compgen -G "$CUDA13_DIR/libcudart.so.13*" >/dev/null 2>&1; then
+    if "${CC:-gcc}" -O2 -o "$WORK/cuda13-discovery" "$HERE/cuda13-discovery.c" -ldl \
+            >"$WORK/cuda13-discovery.build" 2>&1; then
+        out="$(ulimit -c 0; \
+               LD_LIBRARY_PATH="$ROOT/lib64:$CUDA13_DIR:$MUSA_RT/lib:${LD_LIBRARY_PATH:-}" \
+               timeout 120 "$WORK/cuda13-discovery" libcudart.so.13 2>&1)"
+        rc=$?
+        printf '%s\n' "$out" | sed 's/^/        /'
+        if ((rc == 0)) && [[ "$out" == *CUDA13_DISCOVERY:* ]]; then
+            ok "CUDA 13 libcudart ($CUDA13_DIR) fails cleanly, no SIGSEGV"
+        else
+            bad "CUDA 13 libcudart discovery crashed or hung (exit $rc)"
+        fi
+    else
+        bad "CUDA 13 discovery probe did not build"
+        sed 's/^/        /' "$WORK/cuda13-discovery.build" | head -10
+    fi
+else
+    skipped "no CUDA 13 libcudart on this host (set CUDA13_RT to enable)"
+fi
+
 echo
 printf 'Summary: %d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
 if ((fail)); then

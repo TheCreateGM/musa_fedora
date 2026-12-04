@@ -1,6 +1,6 @@
 # MUSA on Fedora — MTT S30
 
-> **Fault status (updated 2026-11-30 session 4):** the intermittent S30 compute
+> **Fault status (updated 2026-12-04):** the intermittent S30 compute
 > page fault recorded in the [session 3 live audit](docs/live-host-audit-2026-11-30-session3.md)
 > has been root-caused — see
 > [root-cause-gpu-page-fault-2026-11-30](docs/root-cause-gpu-page-fault-2026-11-30.md).
@@ -10,23 +10,29 @@
 > deterministic kernel out-of-bounds (static bounds analysis + 21 controlled
 > `gemv_bench` runs, 0 new faults, numerically correct). No driver or firmware
 > code was changed in response; a deterministic reproducer under memory
-> pressure is still open. The current boot (2026-12-01) shows the driver bound
-> and no new fault entries. GPU workloads remain limited to the controlled
-> tests in `tests/` until the reproducer closes the item.
+> pressure is still open. The 2026-12-04 boot shows the driver bound and a
+> zero-match kernel scan for page faults, XID, `FW_PANIC`, Oops and OOM; that
+> absence is not proof of elimination. The CUDA 13 discovery path is now
+> gated: it fails cleanly with `rc=35` (insufficient driver) instead of
+> `SIGSEGV`. GPU workloads remain limited to the controlled tests in
+> `tests/` until the reproducer closes the item.
 
 MUSA driver/runtime packaging and test sources for the **Moore Threads MTT S30**
 (`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.6-300.fc45.x86_64`.
-The latest recorded successful hardware validation (2026-11-30, first boot
-with `mtgpu-dkms` 3.1.0-20) is
+The latest controlled live verification is the
+[2026-12-04 host audit](docs/live-host-audit-2026-12-04.md): the installed
+`mtgpu-dkms` 3.1.0-21 stack passes the environment, runtime, CUDA-compat
+(18/0/0), VA-API (14/0/0), toolchain, inference and COPR-chroot gates on a
+clean boot with zero fault/OOM journal matches. The first boot with
+`mtgpu-dkms` 3.1.0-20 is
 [hardware validation 2026-11-30](docs/hardware-validation-2026-11-30.md);
 its harness root causes are in
 [root-cause-verify-harness-2026-11-30](docs/root-cause-verify-harness-2026-11-30.md).
-The newer [session 3 live audit](docs/live-host-audit-2026-11-30-session3.md)
-records current GPU MMU faults and OOM events and intentionally ran no GPU tests.
-An earlier baseline covering device binding, COPR status and the Ollama
-CUDA-13 discovery failure is in
+The earlier [session 3 live audit](docs/live-host-audit-2026-11-30-session3.md)
+is the record of the GPU MMU faults and OOM events; it is no longer the
+current-boot state. An earlier baseline covering device binding, COPR status
+and the original Ollama CUDA-13 discovery failure is in
 [live-baseline-2026-11-27-session5](docs/live-baseline-2026-11-27-session5.md).
-It distinguishes current observations from prior successful hardware results.
 Since **2026-11-24** the host runs with **compute mode enabled**: the boot-time
 `blacklist mtgpu` has been removed (with a full backup and a `disable` path), so
 udev binds the S30 on a normal boot. The change is recorded in
@@ -40,6 +46,29 @@ default (`scripts/compute-mode.sh disable`). See the
 For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
+
+### Updates — 2026-12-04 (fresh full gate + CUDA 13 clean-failure gate)
+
+- Read-only baseline plus controlled re-validation recorded in
+  [live-host-audit-2026-12-04](docs/live-host-audit-2026-12-04.md). Host is
+  Fedora 45 / kernel `7.3.6-300.fc45.x86_64`; the S30 (`1ed5:0102`) is bound
+  to `mtgpu` 3.1.0-21 with `/dev/mtgpu.0` and render node
+  `/dev/dri/renderD129`. The boot journal has **zero** matches for page
+  faults, XID, `FW_PANIC`, Oops, `warn_alloc` or OOM.
+- Full gate on this boot: `check-musa-env` **PASS**;
+  `verify-musa --skip-memcpy` **15/0/2**; `tests/cuda-compat/run.sh`
+  **18/0/0**; `s30-perf` **PASS (1 skipped)**; `test-toolchain`
+  **COMPILE_ONLY_STATUS: PASS**; `test-vaapi` **14/0/0**;
+  `tests/musa-infer/run.sh` **PASS**; `verify-copr-chroots` **24/24**.
+- New CUDA 13 discovery gate in `tests/cuda-compat/run.sh` (probe source
+  `tests/cuda-compat/cuda13-discovery.c`). It loads the host's real CUDA 13
+  libcudart and calls `cudaGetDeviceCount` through the compat shims. Result on
+  this host: `rc=35 n=-1` (`cudaErrorInsufficientDriver`), **no SIGSEGV**.
+  The gate accepts any clean CUDA return and fails only on a crash; it is
+  skipped when no CUDA 13 libcudart is present (override with `CUDA13_RT`).
+  CUDA 13 device execution is still not supported, only safe refusal.
+- `mtgpu-dkms` 3.1.0-21 and `musa-cuda-compat` 1.0.0-4 are the installed and
+  published versions; all five Fedora chroots report succeeded.
 
 ### Updates — 2026-12-02 (host audit + CUDA compat source isolation)
 
@@ -578,7 +607,7 @@ The project targets the vendor's own S30 stack — **mtgpu driver 3.1.0** plus
 
 ## Status
 
-**Current host (re-verified 2026-11-30, kernel 7.3.6-300.fc45.x86_64):**
+**Current host (re-verified 2026-12-04, kernel 7.3.6-300.fc45.x86_64):**
 compute mode is enabled and has survived real
 reboots. `/etc/modprobe.d` no longer blacklists `mtgpu`, the regenerated
 initramfs carries no blacklist, and udev matches the S30's PCI modalias to
@@ -590,17 +619,16 @@ removes the 2026-11-23 GDM crash condition. The previous boot-time block is
 preserved in `/var/backups/musa-fedora-compute-mode/20261124T020848Z/` and can
 be restored with `scripts/compute-mode.sh disable`.
 
-**Installed set (verified 2026-11-30, `rpm -q`):** `mtgpu-dkms` 3.1.0-20
-(`mt-root-path` XID record-file fix; installed 2026-11-30 via `pkexec dnf
-install`, DKMS rebuilt the module for the running kernel
-7.3.6-300.fc45.x86_64, hardware-proven on the 04:46 boot — see
-[hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md)),
+**Installed set (verified 2026-12-04, `rpm -q`):** `mtgpu-dkms` 3.1.0-21
+(`mt-root-path` XID record-file fix; installed 2026-12-02, DKMS rebuilt the
+module for the running kernel 7.3.6-300.fc45.x86_64, live and fault-free on
+the 2026-12-04 boot — see
+[live-host-audit-2026-12-04](docs/live-host-audit-2026-12-04.md)),
 `mtgpu-firmware` 3.1.0-5, `musa-runtime` 1.5.4-8, `musa-runtime-va` 1.5.4-8,
-`musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6 and `musa-cuda-compat` 1.0.0-3.
-  The current published compat package is `1.0.0-4`; the host package above
-  remains the previously installed and hardware-validated version.
+`musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6 and `musa-cuda-compat` 1.0.0-4.
+The installed and published sets now match.
 The 16 KiB system/SVM heap-page fix of 3.1.0-15 and the objtool fallback of
-3.1.0-16 are carried in 3.1.0-20 as well. RPM signatures: the rotated key
+3.1.0-16 are carried in 3.1.0-21 as well. RPM signatures: the rotated key
 `BFAB85E6884C116DAA985DF0C2B44B18E3841DC2` is in the system RPM keyring
 (`gpg-pubkey-bfab85e6…`, imported 2026-11-27 04:07 UTC) and the current
 local eight-RPM set is signed with it — `rpm -K` reports **`digests
@@ -609,15 +637,19 @@ signatures OK` 8/8** (re-signed and re-verified 2026-11-30;
 [rpm-signing](docs/rpm-signing.md). `musa-runtime-display` remains deliberately
 **not installed** — the vendor Mesa DRI drivers crash GNOME Shell here.
 
-On the 2026-11-30 boot (module 3.1.0-20) the full gate suite passed: the
-corrected boot gate **18 passed / 0 failed / 0 warnings**,
+On the 2026-12-04 boot (module 3.1.0-21) the full gate suite passed:
+`scripts/check-musa-env.sh` **PASS**,
 `scripts/verify-musa.sh --skip-memcpy` **15 / 0 / 2** (the vendor memcpy test
 needs more host RAM than the capped test scope allows; OpenCL is absent),
-`tests/cuda-compat/run.sh` **17 / 0 / 0**, `scripts/verify-copr-chroots.sh`
-**24 / 24**, `scripts/s30-perf.sh` **PERF_STATUS: PASS**,
+`tests/cuda-compat/run.sh` **18 / 0 / 0** (the new CUDA 13 discovery gate
+passed), `scripts/verify-copr-chroots.sh` **24 / 24**,
+`scripts/s30-perf.sh` **PERF_STATUS: PASS (1 skipped)**,
 `tests/musa-infer/run.sh` **PASS**, `scripts/hardware/test-vaapi.sh`
-**14 / 0 / 0**. The table below records the 2026-11-17 through 2026-11-30
-hardware runs.
+**14 / 0 / 0** and `scripts/test-toolchain.sh`
+**COMPILE_ONLY_STATUS: PASS**. The boot journal has zero fault/OOM matches.
+The corrected boot gate's last on-disk run remains **18 / 0 / 0** from
+2026-11-30; it was not replaced by a reboot in this pass. The table below
+records the 2026-11-17 through 2026-12-04 hardware runs.
 
 | Layer | State | Evidence |
 |---|---|---|
@@ -627,20 +659,20 @@ hardware runs.
 | Device telemetry | **verified** | `musaInfo` and `mthreads-gmi` both report MTT S30, 8 SMs, 3.97 GB on the clean 05:45 boot; `mthreads-gmi` fails only in live-module-replacement boots (documented) |
 | MUSA runtime discovery | **verified** | MUSA runtime 1.5.4 `musaInfo` reports one MTT S30 |
 | GPU memcpy test | **verified** | vendor `muMemcpyTest` exited successfully |
-| MUSA runtime host API | **verified** | `tests/musart-smoke.c` (alloc/copy/memset/streams/events) passed on the S30 |
+| MUSA runtime host API | **verified 2026-12-04** | `tests/musart-smoke.c` (alloc/copy/memset/streams/events) passed on the S30 |
 | Compiler target | **verified** | MUSA 5.2.0 `mcc` compiled `mp_10` vector-add |
 | GPU kernel execution | **verified** | vector-add completed; all 1,048,576 results matched |
-| MUSA compute operations | **verified** | SAXPY, shared reduction, atomics, constant memory, device math, 2D launch, D2D copy, and FP64 passed |
-| LLM inference on the S30 | **verified 2026-11-27** | `apps/musa-infer` runs TinyLlama-1.1B Q8_0 through runtime 1.5.4: 12.58 tok/s generation, CPU/GPU compare PASS (`max_abs=9.47e-05`, `top1_same=10/10`), token-for-token match with llama.cpp `a07831a` — [details](docs/musa-infer.md) |
+| MUSA compute operations | **verified 2026-12-04** | SAXPY, shared reduction, atomics, constant memory, device math, 2D launch, D2D copy, and FP64 passed |
+| LLM inference on the S30 | **verified 2026-12-04** | `apps/musa-infer` runs TinyLlama-1.1B Q8_0 through runtime 1.5.4; correctness re-verified 2026-12-04 (CPU/GPU compare PASS, `top1_same=10/10`, tokenizer, greedy decode, chat), throughput 12.58 tok/s from the 2026-11-27 run, token-for-token match with llama.cpp `a07831a` — [details](docs/musa-infer.md) |
 | Host-memory allocation (SVM heap 16 KiB) | **verified 2026-11-25** | 3.1.0-15 fixed the order-6 heap page; alloc latency p50 0.064 ms, zero `warn_alloc`, benchmark PASS |
-| VA-API on the S30 VPU | **verified 2026-11-25** | `musa-runtime-va` 1.5.4-7; vaInitialize, 20 profiles, H.264 encode round trip (14/0/0) |
+| VA-API on the S30 VPU | **verified 2026-12-04** | `musa-runtime-va` 1.5.4-8; vaInitialize, 20 profiles, H.264 encode round trip (14/0/0) |
 | Hardware video decode (VA-API VLD) | **broken 2026-11-26** | exercised via `scripts/hardware/test-video-decode.sh`; the packaged driver build fails `mos_bo_alloc DEC_MV`, the older build rejects the picture — [root cause](docs/root-cause-video-decode-2026-11-26.md) |
 | MUSA-native MUVID hardware decode | **unavailable** | `musa-runtime` 1.5.4 accepts only codec ids 0..3 and rejects the vendor headers' H.264 id 4 with `MUSA_ERROR_NOT_SUPPORTED`; the upstream SDK library implements H.264 but needs a newer S30 kernel driver |
 | MT decode engine present on the S30 | **verified 2026-11-26** | upstream Video Codec SDK reports `h264_420 supported=1 mtdECs=1` for this GPU |
 | MUSA driver-API SONAME hygiene | **fixed 2026-11-26** | unowned 5.2.0 `/usr/lib64/libmusa.so.1` quarantined; `verify-musa.sh` now guards against a re-introduction |
 | Headless Vulkan | **verified, limited** | S30 device/queue, buffer allocation, and host-visible memory map passed; no rendering test |
 | Moore Threads OpenCL | **unavailable** | No MT ICD in the default loader; archived 2.1.1 ICD compute probe caused a kernel Oops (do not use) |
-| Copr publication | **verified 2026-11-30** | both projects publish the current set (dkms 3.1.0-20, firmware 3.1.0-5, runtime family 1.5.4-8, sdk 5.2.0-7, toolkit 3.1.0-6, cuda-compat 1.0.0-4) across fedora-43/44/45/rawhide/eln x86_64; `scripts/verify-copr-chroots.sh` reports **24/24**; the -20 builds are `axogm/musa-fedora` **11408418** and `axogm/musa-mtt-s30` **11408426**, both succeeded in all five chroots; the never-built legacy entries `libmusa`/`libdrm-mtgpu` were removed from `musa-fedora` (specs archived in musa-data); build success does not qualify driver loading — see [hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md) |
+| Copr publication | **verified 2026-12-04** | both projects publish the current set (dkms 3.1.0-21, firmware 3.1.0-5, runtime family 1.5.4-8, sdk 5.2.0-7, toolkit 3.1.0-6, cuda-compat 1.0.0-4) across fedora-43/44/45/rawhide/eln x86_64; `scripts/verify-copr-chroots.sh` reports **24/24**; the -21 builds are `axogm/musa-fedora` **11419389** and `axogm/musa-mtt-s30` **11419390**, and the 1.0.0-4 cuda-compat builds are **11419912**/**11419914**; all six succeeded in all five chroots; the never-built legacy entries `libmusa`/`libdrm-mtgpu` were removed from `musa-fedora` (specs archived in musa-data); build success does not qualify driver loading — see [live-host-audit-2026-12-04](docs/live-host-audit-2026-12-04.md) |
 | XID record-file fix (`mt-root-path`) | **verified 2026-11-30** | 3.1.0-20 captured the real root at module init (`sb_dev=0x26`); `xid_records` written at boot; the four `-ENOENT` failure lines absent from the 1385-line kernel log; root cause and proof: [root-cause-mtgpu-xid-initramfs-2026-11-27](docs/root-cause-mtgpu-xid-initramfs-2026-11-27.md) |
 | Driver rebuild from source | **verified 2026-11-23** | `scripts/build-kernel-driver.sh` rebuilds `mtgpu` for `7.3.4-300.fc45.x86_64`; vermagic matches and the module aliases equal the installed module's |
 | Fedora 45 container + GPU test (2026-11-25 set) | **verified** | all seven RPMs installed in a throwaway Fedora 45 container with scriptlets disabled; `musaInfo`, vendor `muMemcpyTest` (1 GiB), `musart-smoke`, and an `mcc` `mp_10` vector-add ran on the S30: `13 passed, 0 failed` |
@@ -711,15 +743,15 @@ recheck. Do not use the 5.2.0 runtime for S30 execution.
 * The verified host uses the vendor mtgpu 3.1.0 stack and MUSA runtime 1.5.4;
   MUSA 5.2.0 is used only for its compiler/headers. The 5.2 runtime is not
   compatible with this 3.1.0 driver ABI; do not substitute it for runtime 1.5.4.
-* The host now runs the current published set (verified 2026-11-30:
-  `mtgpu-dkms` 3.1.0-20, `mtgpu-firmware` 3.1.0-5, `musa-runtime` 1.5.4-8,
+* The host now runs the current published set (verified 2026-12-04:
+  `mtgpu-dkms` 3.1.0-21, `mtgpu-firmware` 3.1.0-5, `musa-runtime` 1.5.4-8,
   `musa-runtime-va` 1.5.4-8, `musa-sdk` 5.2.0-7, `musa-toolkit` 3.1.0-6,
-  `musa-cuda-compat` 1.0.0-3) in compute mode, live-loaded on boot and
+  `musa-cuda-compat` 1.0.0-4) in compute mode, live-loaded on boot and
   hardware-gated the same day
-  ([hardware-validation-2026-11-30](docs/hardware-validation-2026-11-30.md)).
+  ([live-host-audit-2026-12-04](docs/live-host-audit-2026-12-04.md)).
   Both COPR projects (`axogm/musa-fedora`, `axogm/musa-mtt-s30`) publish
   exactly these versions across fedora-43/44/45/rawhide/eln x86_64
-  (`scripts/verify-copr-chroots.sh` 24/24 on 2026-11-30). The historical
+  (`scripts/verify-copr-chroots.sh` 24/24 on 2026-12-04). The historical
   stale package entries `libmusa` and `libdrm-mtgpu` (MUSA 5.2.0 driver-API
   triage specs, never built, incompatible with the validated 3.1.0/1.5.4
   stack) were removed from `axogm/musa-fedora` on 2026-11-30; their specs

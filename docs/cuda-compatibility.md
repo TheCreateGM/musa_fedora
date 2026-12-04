@@ -95,18 +95,31 @@ make -C packaging/cuda-compat regen          # needs /usr/local/musa{,-5.2}
 Anything listed above fails at compile or link time. Nothing degrades
 silently.
 
-### CUDA 13 driver-discovery limitation (observed 2026-11-27)
+### CUDA 13 driver discovery: clean refusal, not execution (2026-12-04)
 
-The compatibility shims have **not** been validated with CUDA 13 applications.
-On Fedora 45, Ollama's bundled CUDA 13 `libggml-cuda.so` called
-`cudaGetDeviceCount`, entered the system `libcuda.so.1` shim's
-`cuGetExportTable` forwarding path, and segfaulted inside vendor
-`libmusa.so.1.5.4`. The kernel logged no `mtgpu` fault; Ollama subsequently
-enumerated the S30 through its separate Vulkan backend, which is not evidence
-of successful inference. Do not infer general pre-linked CUDA binary
-compatibility from the CUDA 11 compatibility tests. Do not repeat this CUDA 13
-probe or change the system shim/service without a reviewed ABI fix. Details:
-[2026-11-27 live baseline](live-baseline-2026-11-27-session5.md).
+CUDA 13 device execution is **not supported**. What changed on 2026-11-30 is
+that the failure mode became safe: the shims validate the export table MUSA
+returns and publish `CUDA_ERROR_NOT_SUPPORTED` with a NULL table instead of
+handing CUDA's `libcudart` an array of MUPTI accessor structs it would call as
+functions. Before that fix, Ollama's bundled CUDA 13 `libggml-cuda.so` called
+`cudaGetDeviceCount`, entered the `cuGetExportTable` forwarding path, and
+took `SIGSEGV(SEGV_ACCERR)` inside vendor `libmusa.so.1.5.4`. The kernel
+logged no `mtgpu` fault.
+
+The 2026-12-04 pass re-ran the real client in isolated processes, not only the
+synthetic export-table contract: Ollama's `cuda_v13` `libcudart.so.13`
+loaded through the shims and `cudaGetDeviceCount` returned
+`rc=35` (`cudaErrorInsufficientDriver`) with `n=-1`. That is a clean,
+correct refusal — no crash, no device. This is now the
+`CUDA 13 runtime discovery (clean-failure gate)` in
+`tests/cuda-compat/run.sh`; it accepts any clean CUDA return code and fails
+only on a crash, and is skipped when no CUDA 13 `libcudart` is present
+(override with `CUDA13_RT`). The gate deliberately does **not** claim CUDA 13
+execution: the 1.5.4 driver API is older than CUDA 13 requires. Do not infer
+general pre-linked CUDA 13 binary compatibility from the CUDA 11 tests; do not
+fake a newer driver version to bypass the refusal. Details:
+[2026-11-27 live baseline](live-baseline-2026-11-27-session5.md),
+[2026-12-04 live audit](live-host-audit-2026-12-04.md).
 
 ### Wording worth keeping straight
 

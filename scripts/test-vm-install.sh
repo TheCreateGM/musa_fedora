@@ -338,6 +338,13 @@ PYEOF
     done
     # Layer 3: re-fetch what failed. dnf5 download verifies checksums itself;
     # the digest check afterwards re-proves the fetched bytes on disk.
+    # During the 2026-12 Pulp migration the edge corrupts payloads
+    # *intermittently*: the same artifact URL returned intact bytes on one
+    # fetch and corrupt bytes (a different wrong sha256 each time) on
+    # neighbouring fetches. A single download pass therefore cannot be
+    # trusted to fail cleanly, so the pass runs in a bounded outer retry
+    # loop: each pass re-verifies every staged file and only a fully clean
+    # closure continues to media building.
     if ((${#bad[@]})) || ((ok == 0)); then
         echo "re-fetching untrusted staged packages"
         for f in "$RPMSTAGE"/*.rpm; do
@@ -345,23 +352,40 @@ PYEOF
             base=$(basename "$f")
             if grep -qE '^(musa|mtgpu)' <<<"$base"; then rm -f "$f"; fi
         done
-        if dnf5 --refresh download --resolve --alldeps --destdir "$RPMSTAGE" \
-                --arch=x86_64 --arch=noarch --arch=i686 \
-                --setopt=max_parallel_downloads=10 --setopt=timeout=60 \
-                --setopt=retries=5 "${PKGS[@]}" </dev/null >>"$RUNDIR/rpmfetch.log" 2>&1; then
-            local fail2=0
+        local pass passfail=1
+        for pass in 1 2 3 4 5; do
+            echo "re-fetch pass $pass/5"
+            if ! dnf5 --refresh download --resolve --alldeps --destdir "$RPMSTAGE" \
+                    --arch=x86_64 --arch=noarch --arch=i686 \
+                    --setopt=max_parallel_downloads=10 --setopt=timeout=60 \
+                    --setopt=retries=5 "${PKGS[@]}" </dev/null >>"$RUNDIR/rpmfetch.log" 2>&1; then
+                echo "  pass $pass: dnf5 download failed (edge unreachable or broken)" >&2
+                sleep 20; continue
+            fi
+            passfail=0
             for f in "$RPMSTAGE"/*.rpm; do
                 [[ -e "$f" ]] || continue
-                rpm -K --nosignature "$f" 2>/dev/null | grep -q 'digests OK' || fail2=1
+                if ! rpm -K --nosignature "$f" 2>/dev/null | grep -q 'digests OK'; then
+                    echo "  pass $pass: corrupt payload delivered for $(basename "$f")" >&2
+                    passfail=1
+                fi
             done
-            if ((fail2)); then
-                echo "ERROR: staged closure still fails digest verification after re-fetch" >&2
-                echo "       (Copr edge is serving corrupt artifacts; retry later)" >&2
-                exit 1
+            if ((passfail == 0)); then
+                echo "re-fetch verified clean on pass $pass"
+                break
             fi
-            echo "re-fetch verified clean"
-        else
-            echo "ERROR: re-fetch failed (Copr edge unreachable or broken); see $RUNDIR/rpmfetch.log" >&2
+            # Corrupt payloads differ between fetches, so a fresh pass can
+            # succeed where the previous one hit corruption; drop the failed
+            # files and try again.
+            for f in "$RPMSTAGE"/*.rpm; do
+                [[ -e "$f" ]] || continue
+                rpm -K --nosignature "$f" 2>/dev/null | grep -q 'digests OK' || rm -f "$f"
+            done
+            sleep 20
+        done
+        if ((passfail)); then
+            echo "ERROR: staged closure still fails digest verification after 5 re-fetch passes" >&2
+            echo "       (Copr edge is serving intermittently corrupt artifacts; retry later)" >&2
             exit 1
         fi
     fi

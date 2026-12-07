@@ -64,3 +64,39 @@ cause.
 
 We have a staged-closure integrity gate (rpm digest + published-checksum match)
 that detects both modes; happy to share more diagnostics if useful.
+
+---
+
+**Update 2026-12-02 ~18:00 UTC — edge structurally recovered; corruption now
+intermittent (still live)**
+
+The migration has landed under a new Pulp layout and most downloads are
+healthy again, but one defect from the outage window persists:
+
+- **Old flat URLs are dead with the wrong status code**: a direct GET of a
+  legacy path (`.../fedora-45-x86_64/<name>.rpm`) returns **HTTP 500**
+  (lighttpd, no redirect) instead of 404 or a redirect. Binary RPMs and
+  repodata now live under `Packages/<letter>/<name>.rpm`, and the authoritative
+  `href`s are the `Packages/...` entries in each chroot's `primary.xml` —
+  which is what dnf consumes, so dnf installs work; only hand-built flat URLs
+  break.
+- **Intermittent payload corruption is still happening on the new path.**
+  Repeated fetches of the same URL alternate between intact and corrupt
+  bytes, each corrupt copy with a *different* sha256 (not a cached bad
+  object). Measured on `axogm/musa-mtt-s30/fedora-45-x86_64`:
+
+  | artifact | fetches | intact (digests OK + published sha256 match) |
+  |---|---|---|
+  | `musa-sdk-5.2.0-7.fc45.x86_64.rpm` | 5 | 1 of 5 (corrupt shas `98f77be4…`, `15f3d193…`, `7c3c26c1…`, `4355ef49…`) |
+  | `musa-runtime-1.5.4-8.fc45.x86_64.rpm` | 2 | 1 of 2 (`b1ec276c…` corrupt, then `8076ae24…` = published) |
+  | `musa-runtime-1.5.4-8.fc45.src.rpm` | 1 | 0 of 1 (`3d9f501c…`) |
+  | `musa-sdk-5.2.0-7.fc45.src.rpm` | 1 | 1 of 1 (`e78578f3…` = published) |
+  | `mtgpu-dkms-3.1.0-20/-21`, `musa-toolkit-3.1.0-6`, `musa-cuda-compat-1.0.0-3/-4`, `mtgpu-firmware-3.1.0-5` | 1 each | all intact and matching |
+
+  When a fetch lands intact, the bytes exactly match the published
+  `primary.xml` checksum (e.g. `musa-cuda-compat-1.0.0-4` sha256
+  `25954025cd5513e1…` = published), so repodata is correct and the corruption
+  happens between the backend object store and the client.
+- Practical impact: any client that does not verify digests gets randomly
+  corrupted packages; even verifying clients (dnf5) burn retries. A verify +
+  bounded-retry fetch loop converges (3–5 attempts observed).

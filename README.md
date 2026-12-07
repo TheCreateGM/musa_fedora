@@ -1,6 +1,6 @@
 # MUSA on Fedora — MTT S30
 
-> **Fault status (updated 2026-12-04):** the intermittent S30 compute
+> **Fault status (updated 2026-12-07):** the intermittent S30 compute
 > page fault recorded in the [session 3 live audit](docs/live-host-audit-2026-11-30-session3.md)
 > has been root-caused — see
 > [root-cause-gpu-page-fault-2026-11-30](docs/root-cause-gpu-page-fault-2026-11-30.md).
@@ -10,20 +10,24 @@
 > deterministic kernel out-of-bounds (static bounds analysis + 21 controlled
 > `gemv_bench` runs, 0 new faults, numerically correct). No driver or firmware
 > code was changed in response; a deterministic reproducer under memory
-> pressure is still open. The 2026-12-04 boot shows the driver bound and a
-> zero-match kernel scan for page faults, XID, `FW_PANIC`, Oops and OOM; that
+> pressure is still open. The 2026-12-04 boot and the 2026-12-07 kernel
+> 7.3.7 boot both show the driver bound and a zero-match kernel scan for page
+> faults, XID, `FW_PANIC`, Oops and OOM; that
 > absence is not proof of elimination. The CUDA 13 discovery path is now
 > gated: it fails cleanly with `rc=35` (insufficient driver) instead of
 > `SIGSEGV`. GPU workloads remain limited to the controlled tests in
 > `tests/` until the reproducer closes the item.
 
 MUSA driver/runtime packaging and test sources for the **Moore Threads MTT S30**
-(`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.6-300.fc45.x86_64`.
+(`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.7-300.fc45.x86_64`.
 The latest controlled live verification is the
-[2026-12-04 host audit](docs/live-host-audit-2026-12-04.md): the installed
-`mtgpu-dkms` 3.1.0-21 stack passes the environment, runtime, CUDA-compat
-(18/0/0), VA-API (14/0/0), toolchain, inference and COPR-chroot gates on a
-clean boot with zero fault/OOM journal matches. The first boot with
+[2026-12-07 host audit](docs/live-host-audit-2026-12-07.md): after the Fedora
+kernel update to 7.3.7, the installed `mtgpu-dkms` 3.1.0-21 stack (DKMS
+auto-rebuild, no package or config change) re-passes the environment, runtime
+(15/0/2), CUDA-compat (18/0/0), perf, toolchain, VA-API (14/0/0), inference
+and COPR-chroot (24/24) gates identically to the
+[2026-12-04 baseline](docs/live-host-audit-2026-12-04.md) on a clean boot with
+zero fault/OOM journal matches. The first boot with
 `mtgpu-dkms` 3.1.0-20 is
 [hardware validation 2026-11-30](docs/hardware-validation-2026-11-30.md);
 its harness root causes are in
@@ -46,6 +50,26 @@ default (`scripts/compute-mode.sh disable`). See the
 For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
+
+### Updates — 2026-12-07 (kernel 7.3.7 migration re-verify)
+
+- Normal reboot into the new Fedora kernel `7.3.7-300.fc45.x86_64`; the S30
+  bound automatically at boot (post-reboot recovery), DKMS had auto-built
+  `mtgpu 3.1.0` for the new kernel, and no package, config, module-parameter
+  or source change was needed. The full controlled gate reproduced the
+  2026-12-04 baseline exactly (env PASS, verify 15/0/2, CUDA-compat 18/0/0,
+  CUDA 13 `rc=35` clean refusal, perf PASS, toolchain PASS, VA-API 14/0/0,
+  inference PASS, COPR 24/24). Record:
+  [live-host-audit-2026-12-07](docs/live-host-audit-2026-12-07.md) with the
+  read-only snapshot at
+  `musa-data/host-backups/pre-kernel737-reverify-20261207-025207/`.
+- Small host maintenance in this pass: the stale `mvgal/0.7.48` /
+  `mvgal/0.7.50` DKMS trees (broken source symlinks left by package
+  upgrades, unfixable via `dkms remove`) were deleted; `dkms status` is now
+  clean on all three installed kernels. Closing the 12-01 session item.
+- The memory-pressure arm of the page-fault reproducer remains the one open
+  root-cause item; everything else is green on three consecutive kernels
+  (7.3.4 / 7.3.6 / 7.3.7).
 
 ### Updates — 2026-12-04 (fresh full gate + CUDA 13 clean-failure gate)
 

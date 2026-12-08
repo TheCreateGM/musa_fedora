@@ -152,6 +152,71 @@ if [[ ! -f "$BASE_IMG" ]]; then
 fi
 echo "base image : $(basename "$BASE_IMG") ($(du -h "$BASE_IMG" | cut -f1))"
 
+# ---------------------------------------------------------------- closure integrity --
+# Bring the MUSA/mtgpu artifacts of the staged closure to the *published*
+# bytes, using the resumable, digest-verified fetcher.
+#
+# Why this exists: see the Layer 3a comment inside verify_stage_integrity.  The
+# short version is that the Copr download edge stalls transfers and
+# intermittently returns HTTP 500, so a from-scratch dnf5 download of the two
+# largest MUSA artifacts (musa-sdk 173 MB, musa-runtime 79 MB) does not
+# converge, while a range-resumed transfer does.
+#
+# The set of packages is taken from the closure the metadata query resolved
+# ("want"), restricted to the ones the two Copr projects publish (musa*/mtgpu*).
+# For each of them the fetcher resolves the published location and sha256 from
+# the project's own repodata, resumes the transfer where it stalled and only
+# accepts bytes whose sha256 equals the published checksum.  The fetcher skips
+# files that are already present and already match, so this is idempotent.
+#
+# In LOCAL_RPM_DIR mode the staged MUSA/mtgpu packages are local builds whose
+# bytes are deliberately *not* the published artifacts, so this must not run:
+# the mode is a fallback for an unreachable edge and must never depend on it.
+sync_copr_artifacts() {
+    if [[ -n "$LOCAL_RPM_DIR" ]]; then
+        echo "  LOCAL MODE: published-artifact sync skipped (local builds)"
+        return 0
+    fi
+    local fetcher="$ROOT/scripts/copr-fetch-verified.sh"
+    if [[ ! -x "$fetcher" ]]; then
+        echo "  WARNING: $fetcher missing; skipping resumable sync" >&2
+        return 0
+    fi
+    local wanted=() n file
+    for n in $want; do
+        [[ "$n" =~ ^(musa|mtgpu) ]] && wanted+=("$n.rpm")
+    done
+    if ((${#wanted[@]} == 0)); then
+        echo "  no MUSA/mtgpu artifacts to sync"
+        return 0
+    fi
+    local proj owner pname chroot="fedora-${FEDORA_MAJOR}-x86_64" rc=0 file got=0
+    for file in "${wanted[@]}"; do
+        # The two Copr projects publish the same package names with different
+        # bytes (they are two independent build instances of the same specs),
+        # so the *primary* project decides which artifact the gate installs.
+        # The fallback project is used only for an artifact the primary one
+        # cannot supply — otherwise the fallback's copy would silently
+        # overwrite the primary's, and the gate would end up installing a
+        # different artifact than the one it names.
+        for proj in "$COPR_PROJECT" "$COPR_PROJECT_FALLBACK"; do
+            owner="${proj%%/*}"; pname="${proj##*/}"
+            echo "  syncing $file from $owner/$pname/$chroot"
+            if COPR_OWNER="$owner" "$fetcher" \
+                    --project "$pname" --chroot "$chroot" \
+                    --name "$file" --dest "$RPMSTAGE/$file" \
+                    >>"$RUNDIR/rpmfetch.log" 2>&1; then
+                got=1
+                break
+            fi
+            echo "  WARNING: could not obtain a verified copy of $file from $owner/$pname" >&2
+        done
+        ((got)) || rc=1
+        got=0
+    done
+    return $rc
+}
+
 # ------------------------------------------------------- offline package repo --
 # The Copr download edge is slow and highly variable per connection (28 kB/s to
 # 1.7 MB/s measured on the same object), which made the guest's own dnf the long
@@ -224,6 +289,16 @@ if [[ -z "$want" ]]; then
     fi
 elif ((${#missing[@]})); then
     echo "closure stale: ${#missing[@]} package(s) not staged: ${missing[*]}"
+    # Fetch the MUSA/mtgpu artifacts with the resumable, digest-verified
+    # fetcher BEFORE handing the closure to dnf5.  These are the only packages
+    # the degraded Copr edge serves and they are by far the largest (musa-sdk
+    # 173 MB, musa-runtime 79 MB); dnf5 has no way to resume a stalled
+    # transfer, so letting it fetch them means restarting the whole payload
+    # against an edge that stalls after a few hundred KiB.  After this step
+    # dnf5 only has to resolve and fetch the Fedora base-OS dependencies,
+    # which come from the Fedora mirrors and are unaffected.
+    sync_copr_artifacts \
+        || echo "  NOTE: resumable sync did not complete every artifact; dnf5 will try the rest"
     # --arch pins the closure to the guest's architectures: without it dnf5 also
     # pulls the matching *.src.rpm for each vendored MUSA package, which are 100s
     # of MB on the (very slow) Copr edge, are never used by the guest, and stalled
@@ -243,7 +318,7 @@ else
     echo "closure already staged and current ($(grep -c . <<<"$want") packages); skipping download"
 fi
 
-# ---------------------------------------------------------------- closure integrity --
+
 # 2026-12-01: two staged RPMs (musa-runtime, musa-sdk — the two largest payloads)
 # reached the stage with corrupted payloads: intact, COPR-signed headers but
 # payload digests that matched neither the header nor the published checksums,
@@ -261,7 +336,7 @@ fi
 # always mandatory and is what would have caught the 2026-12-01 corruption.
 verify_stage_integrity() {
     local bad=()
-    local f base
+    local f
     echo "verifying staged closure integrity"
     # Layer 1: rpm -K --nosignature still verifies header-against-payload digests.
     # Output form: '<file>: digests OK' on success, NOT OK on corruption.
@@ -286,7 +361,18 @@ verify_stage_integrity() {
         return 0
     fi
     # Layer 2: published checksums from either COPR project's fedora chroot.
+    #
+    # The two projects publish the same package names with *different* bytes
+    # (they are two independent build instances of the same specs), so the
+    # check must accept a staged file whose sha256 matches a checksum
+    # published by *either* project.  Checking each project separately and
+    # requiring every one of them to match reports a false mismatch for
+    # every artifact whose bytes come from the other project, and would send
+    # a perfectly good closure through a pointless re-fetch round.  The
+    # repodata of both projects is therefore collected first and the
+    # comparison is made once against the union.
     local repodata ok=1
+    local primaries=()
     for proj in "$COPR_PROJECT" "$COPR_PROJECT_FALLBACK"; do
         repodata=$(mktemp)
         if curl -fsSL --max-time 120 "https://download.copr.fedorainfracloud.org/results/$proj/fedora-${FEDORA_MAJOR}-x86_64/repodata/repomd.xml" -o "$repodata" 2>>"$RUNDIR/rpmfetch.log"; then
@@ -299,24 +385,34 @@ verify_stage_integrity() {
         fi
         if [[ -s "$repodata.primary" ]]; then
             echo "  published checksums: $proj/fedora-${FEDORA_MAJOR}-x86_64"
-            # <location> and <checksum> live on different XML lines, so the
-            # match is done structurally, not with grep: for every <package>,
-            # the file sha256 must equal one of that NEVRA's published
-            # checksums (a NEVRA can appear twice when Copr kept two builds).
-            python3 - "$repodata.primary" "$RPMSTAGE" <<'PYEOF' || ok=0
+            primaries+=("$repodata.primary")
+        else
+            echo "  WARNING: could not fetch $proj repodata (Copr edge); its checksums are not used"
+        fi
+        rm -f "$repodata"
+    done
+    if ((${#primaries[@]})); then
+        # <location> and <checksum> live on different XML lines, so the
+        # match is done structurally, not with grep: for every <package>,
+        # the file sha256 must equal one of that NEVRA's published
+        # checksums (a NEVRA can appear twice when Copr kept two builds).
+        python3 - "${primaries[@]}" -- "$RPMSTAGE" <<'PYEOF' || ok=0
 import hashlib, sys, xml.etree.ElementTree as ET
 from pathlib import Path
 ns = {'r': 'http://linux.duke.edu/metadata/common'}
+args = sys.argv[1:]
+split = args.index('--')
+files, stage = args[:split], Path(args[split + 1])
 published = {}
-for pkg in ET.parse(sys.argv[1]).getroot().findall('r:package', ns):
-    loc = pkg.find('r:location', ns)
-    if loc is None:
-        continue
-    name = Path(loc.get('href')).name
-    for c in pkg.findall('r:checksum', ns):
-        if c.get('type') == 'sha256':
-            published.setdefault(name, set()).add(c.text)
-stage = Path(sys.argv[2])
+for f in files:
+    for pkg in ET.parse(f).getroot().findall('r:package', ns):
+        loc = pkg.find('r:location', ns)
+        if loc is None:
+            continue
+        name = Path(loc.get('href')).name
+        for c in pkg.findall('r:checksum', ns):
+            if c.get('type') == 'sha256':
+                published.setdefault(name, set()).add(c.text)
 bad = []
 for rpm in sorted(stage.glob('*.rpm')):
     want = published.get(rpm.name)
@@ -331,28 +427,35 @@ if bad:
     sys.exit(1)
 print('  all staged packages match published checksums')
 PYEOF
-        else
-            echo "  WARNING: could not fetch $proj repodata (Copr edge); checksum layer skipped"
-        fi
-        rm -f "$repodata" "$repodata.primary"
-    done
-    # Layer 3: re-fetch what failed. dnf5 download verifies checksums itself;
-    # the digest check afterwards re-proves the fetched bytes on disk.
-    # During the 2026-12 Pulp migration the edge corrupts payloads
-    # *intermittently*: the same artifact URL returned intact bytes on one
-    # fetch and corrupt bytes (a different wrong sha256 each time) on
-    # neighbouring fetches. A single download pass therefore cannot be
-    # trusted to fail cleanly, so the pass runs in a bounded outer retry
-    # loop: each pass re-verifies every staged file and only a fully clean
-    # closure continues to media building.
+        rm -f "${primaries[@]}"
+    fi
+    # Layer 3: re-fetch what failed.
+    #
+    # 3a. Repair the MUSA/mtgpu artifacts with the resumable, digest-verified
+    #     fetcher (scripts/copr-fetch-verified.sh).  These are the only
+    #     packages served by the degraded Copr edge, and they are also the
+    #     largest (musa-sdk 173 MB, musa-runtime 79 MB).  Measured on
+    #     2026-12-07: the edge stalls a transfer after a few hundred KiB and
+    #     returns HTTP 500 intermittently; a from-scratch re-download restarts
+    #     the whole payload against that edge and does not converge, while a
+    #     range-resumed transfer completes and then matches the published
+    #     sha256.  The Fedora base-OS dependencies are unaffected (they come
+    #     from the Fedora mirrors, not this edge) and stay with dnf5.
+    # 3b. Fall back to the bounded dnf5 re-fetch loop for anything still
+    #     missing.  dnf5 download verifies checksums itself; the digest check
+    #     afterwards re-proves the fetched bytes on disk.  During the 2026-12
+    #     Pulp migration the edge corrupts payloads *intermittently*: the same
+    #     artifact URL returned intact bytes on one fetch and corrupt bytes (a
+    #     different wrong sha256 each time) on neighbouring fetches.  A single
+    #     download pass therefore cannot be trusted to fail cleanly, so the
+    #     pass runs in a bounded outer retry loop: each pass re-verifies every
+    #     staged file and only a fully clean closure continues to media
+    #     building.
     if ((${#bad[@]})) || ((ok == 0)); then
         echo "re-fetching untrusted staged packages"
-        for f in "$RPMSTAGE"/*.rpm; do
-            [[ -e "$f" ]] || continue
-            base=$(basename "$f")
-            if grep -qE '^(musa|mtgpu)' <<<"$base"; then rm -f "$f"; fi
-        done
         local pass passfail=1
+        sync_copr_artifacts \
+            || echo "  NOTE: resumable sync did not complete every artifact; falling back to dnf5"
         for pass in 1 2 3 4 5; do
             echo "re-fetch pass $pass/5"
             if ! dnf5 --refresh download --resolve --alldeps --destdir "$RPMSTAGE" \
@@ -515,6 +618,13 @@ echo "running kernel: $(uname -r)"
 echo "headers: $(ls -d /usr/src/kernels/* 2>/dev/null | tr '\n' ' ')"
 
 echo "MUSA_VM_STAGE_INSTALL"
+# Bound the parallelism of the DKMS build that the mtgpu-dkms install scriptlet
+# runs.  Unbounded, the guest builds the module with make -j(nproc), and cc1 was
+# repeatedly OOM-killed inside the guest at 2560 MiB (see the VM_RAM comment
+# above), which left the module unbuilt and flooded the console.  -j2 keeps the
+# peak compiler footprint low enough for a smaller guest; it changes only how
+# fast the module is compiled, not what is compiled.
+export MAKEFLAGS="${MAKEFLAGS:--j2}"
 dnf -y install \
     mtgpu-dkms mtgpu-firmware musa-runtime musa-runtime-va \
     musa-toolkit musa-sdk musa-cuda-compat >/tmp/install.log 2>&1

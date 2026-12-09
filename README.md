@@ -1,6 +1,6 @@
 # MUSA on Fedora — MTT S30
 
-> **Fault status (updated 2026-12-07):** the intermittent S30 compute
+> **Fault status (updated 2026-12-09):** the intermittent S30 compute
 > page fault recorded in the [session 3 live audit](docs/live-host-audit-2026-11-30-session3.md)
 > has been root-caused — see
 > [root-cause-gpu-page-fault-2026-11-30](docs/root-cause-gpu-page-fault-2026-11-30.md).
@@ -10,8 +10,9 @@
 > deterministic kernel out-of-bounds (static bounds analysis + 21 controlled
 > `gemv_bench` runs, 0 new faults, numerically correct). No driver or firmware
 > code was changed in response; a deterministic reproducer under memory
-> pressure is still open. The 2026-12-04 boot and the 2026-12-07 kernel
-> 7.3.7 boot both show the driver bound and a zero-match kernel scan for page
+> pressure is still open. The 2026-12-04 boot, the 2026-12-07 kernel
+> 7.3.7 boot, and the 2026-12-09 kernel 7.3.8 post-reboot boot all show the
+> driver bound and a zero-match kernel scan for page
 > faults, XID, `FW_PANIC`, Oops and OOM; that
 > absence is not proof of elimination. The CUDA 13 discovery path is now
 > gated: it fails cleanly with `rc=35` (insufficient driver) instead of
@@ -19,8 +20,15 @@
 > `tests/` until the reproducer closes the item.
 
 MUSA driver/runtime packaging and test sources for the **Moore Threads MTT S30**
-(`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.7-300.fc45.x86_64`.
+(`1ed5:0102`) on Fedora. The host is Fedora 45 / kernel `7.3.8-300.fc45.x86_64`.
 The latest controlled live verification is the
+[2026-12-09 host audit](docs/live-host-audit-2026-12-09.md): the 2026-12-08
+IOMMU-loss repair (see [root-cause-iommu-loss-2026-12-08](docs/root-cause-iommu-loss-2026-12-08.md))
+now survives reboot on kernel 7.3.8 with the full gate ladder at parity
+(env PASS, verify 15/0/2, CUDA-compat 18/0/0, perf PASS, toolchain PASS,
+VA-API 14/0/0, inference PASS, COPR 24/24), and `scripts/enable-iommu.sh`
+now also keeps `/etc/default/grub` in sync so future kernel installs
+inherit the flags. The previous verification is the
 [2026-12-07 host audit](docs/live-host-audit-2026-12-07.md): after the Fedora
 kernel update to 7.3.7, the installed `mtgpu-dkms` 3.1.0-21 stack (DKMS
 auto-rebuild, no package or config change) re-passes the environment, runtime
@@ -50,6 +58,23 @@ default (`scripts/compute-mode.sh disable`). See the
 For the repair of the installed system's disk boot (GDM crash caused by the
 old base package shipping vendor Mesa DRI drivers), see
 [the 2026-11-23 boot fix](docs/boot-fix-2026-11-23.md).
+
+### Updates — 2026-12-09 (kernel 7.3.8 post-reboot verification + IOMMU script hardening)
+
+- The host rebooted into kernel `7.3.8-300.fc45.x86_64` with
+  `intel_iommu=on iommu=pt` active (13 IOMMU groups), closing the open
+  item from the 2026-12-08 audit. The full controlled ladder re-passes
+  at parity with 2026-12-07: env PASS, `verify-musa --skip-memcpy`
+  15/0/2 (full run incl. `muMemcpyTest` also PASS), CUDA-compat 18/0/0
+  with CUDA 13 `rc=35` clean refusal, `s30-perf` PASS (1 skipped),
+  toolchain PASS, VA-API 14/0/0, inference PASS, COPR 24/24. Boot
+  journal has zero fault/XID/OOM matches before and after the ladder.
+  Record: [live-host-audit-2026-12-09](docs/live-host-audit-2026-12-09.md).
+- `scripts/enable-iommu.sh` now also adds the IOMMU flags to
+  `GRUB_CMDLINE_LINUX` in `/etc/default/grub` (backed up, idempotent)
+  so future kernel installs cannot re-drop them — the 2026-12-08 root
+  cause. `scripts/disable-iommu.sh` removes them from both places.
+  The scripts are not shipped in any RPM, so no COPR rebuild is needed.
 
 ### Updates — 2026-12-07 (kernel 7.3.7 migration re-verify)
 

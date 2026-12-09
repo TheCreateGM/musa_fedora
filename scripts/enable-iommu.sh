@@ -16,8 +16,12 @@
 # CONFIG_INTEL_IOMMU_DEFAULT_ON is *not* set, so there are no IOMMU groups and
 # MUSA refuses the device.  The fix is to boot with intel_iommu=on iommu=pt.
 #
-# This script changes only the kernel command line of the target kernel via
-# grubby (BLS).  It is fully reversible with disable-iommu.sh.
+# This script changes the kernel command line of the target kernel via
+# grubby (BLS) and also adds the flags to GRUB_CMDLINE_LINUX in
+# /etc/default/grub, so the BLS entry generated for the *next* kernel
+# install inherits them (root cause of the 2026-12-08 loss on 7.3.8:
+# BLS-only edits do not propagate to future kernels).  It is fully
+# reversible with disable-iommu.sh, which removes the flags from both.
 set -euo pipefail
 
 KVER="${KVER:-$(uname -r)}"
@@ -43,6 +47,27 @@ echo "backup: $BK"
 echo
 echo "== adding: $ARGS =="
 sudo_cmd grubby --update-kernel="$KERNEL" --args="$ARGS"
+
+echo
+echo "== hardening /etc/default/grub (future kernel installs inherit the flags) =="
+if [[ -f /etc/default/grub ]]; then
+    # shellcheck disable=SC2016 # inner script must not expand in this shell
+    sudo_cmd bash -c '
+        set -euo pipefail
+        mkdir -p /var/backups/musa-fedora
+        bk="/var/backups/musa-fedora/grub-$(date +%Y%m%d-%H%M%S).bak"
+        cp -a /etc/default/grub "$bk"
+        for tok in intel_iommu=on iommu=pt; do
+            if ! grep -q "^GRUB_CMDLINE_LINUX=\"[^\"]*\b${tok}\b" /etc/default/grub; then
+                sed -i "s/^GRUB_CMDLINE_LINUX=\"/GRUB_CMDLINE_LINUX=\"${tok} /" /etc/default/grub
+            fi
+        done
+        echo "backup: $bk"
+    '
+    grep '^GRUB_CMDLINE_LINUX=' /etc/default/grub || true
+else
+    echo "no /etc/default/grub found; skipping (BLS-only system)"
+fi
 
 echo
 echo "== result =="

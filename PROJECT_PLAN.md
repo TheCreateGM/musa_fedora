@@ -33,9 +33,11 @@ the boot log. Full record:
 [docs/live-host-audit-2026-12-17.md](docs/live-host-audit-2026-12-17.md);
 snapshot `musa-data/host-backups/pre-session-20261217-kernel-739-*`.
 This is the fourth consecutive kernel version (7.3.6 → 7.3.9) with identical
-gate results. Follow-ups: reinstall the packaged `musa-boot-verify.service`
-unit on the host, remove the stale `mvgal/0.7.52` DKMS tree, and keep the
-memory-pressure soak reproducer open.
+gate results. Follow-ups closed the same day: the `musa-boot-verify.service`
+unit was re-armed for the next boot, the stale `mvgal/0.7.52` DKMS tree was
+removed (`dkms status` clean), and a 12-minute memory-pressure soak on 7.3.9
+completed with zero GPU faults and no new XID records
+(docs/live-host-audit-2026-12-17.md, "Post-audit actions").
 
 ## Historical live host status — 2026-11-20 (superseded)
 

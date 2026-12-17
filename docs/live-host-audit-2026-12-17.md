@@ -93,6 +93,36 @@ Follow-up items carried forward:
 3. `mvgal/0.7.52` reports `broken` in `dkms status`; 0.7.53 is installed and
    live — consider removing the stale 0.7.52 tree.
 
+## Post-audit actions (same session)
+
+Three follow-ups were actioned after the audit body was written:
+
+1. **Boot-verify unit re-armed** — `scripts/install-boot-verify.sh install`
+   reinstalled the one-shot `musa-boot-verify.service` (self-removing by
+   design, which explains its earlier absence). It will verify the next boot
+   automatically and write to `/var/log/musa-fedora/`.
+2. **Stale DKMS tree removed** — `dkms remove mvgal/0.7.52` refused because
+   the source symlink pointed at a vanished `/usr/src/mvgal-0.7.52`; the
+   unowned stale tree (old build artifacts only, no rpm owner) was removed
+   with `rm -rf`. `dkms status` is now clean: mtgpu 3.1.0 for 7.3.7/7.3.8/
+   7.3.9, mvgal 0.7.53 for 7.3.8/7.3.9, no broken entries.
+3. **Memory-pressure soak on 7.3.9** — `scripts/s30-soak-repro.sh
+   --minutes 12` ran its full budget (~12 min of sequential + 6-way
+   concurrent Q8_0 GEMV waves; MemAvailable started 2545 MiB, at/above the
+   2500 MiB pressure-arm floor, and dipped to ~1120 MiB during the run).
+   Result: **zero GPU faults in all 142 timeline samples**, zero fault
+   patterns in the kernel-journal watcher log, no mtgpu error in
+   `journalctl -k` since the soak start, and the vendor XID record file
+   unchanged (mtime 2026-11-30 — no new XID across the entire
+   7.3.7→7.3.9 period). This is the first soak on 7.3.9 and the first run
+   under this degree of host memory pressure since 2026-12-01. The
+   deterministic page-fault trigger remains unreproduced; evidence log:
+   `.logs/soak-timeline-20261217T064424Z.log` (+ `-journal`).
+
+The memory-pressure soak follow-up stays open in reduced form: the
+historical fault trigger has not reproduced in 22 controlled runs, and
+future soaks should keep sampling under heavier pressure arms as RAM allows.
+
 ---
 *Audited: 2026-12-17, boot started 00:34, kernel 7.3.9-300.fc45.x86_64.*
 *MTT S30 `1ed5:0102` at `0000:01:00.0`; all figures measured, none extrapolated.*

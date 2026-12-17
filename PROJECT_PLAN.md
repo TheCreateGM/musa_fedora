@@ -17,7 +17,27 @@ Oops. These checks validate only the exercised operations; they do not
 establish display rendering, video, framework, or general library support.
 PCI discovery or a successful compile alone is still not hardware validation.
 
-## Latest live host status — 2026-11-20
+## Latest live host status — 2026-12-17 (kernel 7.3.9 first boot)
+
+Fedora 45 booted `7.3.9-300.fc45.x86_64` for the first time on 2026-12-17
+00:34. The per-kernel-update validation cycle completed on the physical S30
+with no change required: `mtgpu-dkms 3.1.0-21` had already been DKMS-built
+for 7.3.9, the module bound automatically at boot (`initstate=live`), and the
+IOMMU kernel arguments survived the 7.3.9 install (the 2026-12-08 loss did
+not recur). Measured this boot: boot-verify gate **19 passed / 0 failed /
+0 warnings**; `verify-musa.sh` **16 passed / 0 failed / 1 skipped** (no MTT
+OpenCL ICD); approved S30 smoke test PASS (`MUSA_VECTOR_ADD_OK
+elements=1048576`, 3.69/3.97 GiB free); `s30-perf.sh` **PASS** (triad
+52.0 GB/s at blockDim 1024, two-stream overlap 1.15×). Zero kernel faults in
+the boot log. Full record:
+[docs/live-host-audit-2026-12-17.md](docs/live-host-audit-2026-12-17.md);
+snapshot `musa-data/host-backups/pre-session-20261217-kernel-739-*`.
+This is the fourth consecutive kernel version (7.3.6 → 7.3.9) with identical
+gate results. Follow-ups: reinstall the packaged `musa-boot-verify.service`
+unit on the host, remove the stale `mvgal/0.7.52` DKMS tree, and keep the
+memory-pressure soak reproducer open.
+
+## Historical live host status — 2026-11-20 (superseded)
 
 Fedora 45 runs kernel `7.3.4-300.fc45.x86_64`. The MTT S30 is visible on PCI
 at `0000:01:00.0` (`1ed5:0102`). Root cause analysis of driver loading faults
